@@ -59,19 +59,18 @@ jobs:
           gh release download offline-assets-v1 -p "GameAssets.pak" -D /tmp/paks --clobber
           gh release download native-offline-pak-v1 -p "NativeOfflineOverlay.pak" -D /tmp/paks --clobber
           python3 - << 'PY'
-          import os, struct
+          import json, os, struct
 
           def read_pak(path):
               with open(path, "rb") as f:
-                  magic, ver, count = struct.unpack("<4sII", f.read(12))
+                  magic, ver, ilen = struct.unpack("<4sIQ", f.read(16))
                   assert magic == b"GPAK" and ver == 1, f"Bad pak {path}: {magic} v{ver}"
-                  entries = {}
-                  for _ in range(count):
-                      (klen,) = struct.unpack("<H", f.read(2))
-                      key = f.read(klen).decode("utf-8")
-                      off, sz = struct.unpack("<QQ", f.read(16))
-                      entries[key] = (off, sz)
-                  return entries
+                  parsed = json.loads(f.read(ilen).decode("utf-8"))
+                  out = {}
+                  for k, pair in parsed.items():
+                      nk = k.replace("\\", "/").lstrip("/").lower()
+                      out[nk] = (int(pair[0]), int(pair[1]))
+                  return out
 
           base_path = "/tmp/paks/GameAssets.pak"
           overlay_path = "/tmp/paks/NativeOfflineOverlay.pak"
@@ -82,53 +81,58 @@ jobs:
 
           skip_exts = (".swf", ".wasm", ".js", ".flv", ".html")
           merged = []
-          with open(base_path, "rb") as fb:
+          with open(base_path, "rb") as fb, open(overlay_path, "rb") as fo:
               for k, (off, sz) in base_entries.items():
-                  if k in overlay_entries:
-                      continue
-                  if k.lower().endswith(skip_exts):
+                  if k in overlay_entries or k.endswith(skip_exts):
                       continue
                   merged.append((k, fb, off, sz))
-          with open(overlay_path, "rb") as fo:
               for k, (off, sz) in overlay_entries.items():
-                  if k.lower().endswith(skip_exts):
+                  if k.endswith(skip_exts):
                       continue
                   merged.append((k, fo, off, sz))
 
-          merged.sort(key=lambda x: x[0])
-          header_size = 12 + sum(2 + len(k.encode("utf-8")) + 16 for k, _, _, _ in merged)
-          cur_off = header_size
-          index_records = []
-          for k, fobj, src_off, sz in merged:
-              index_records.append((k, cur_off, sz))
-              cur_off += sz
+              merged.sort(key=lambda x: x[0])
 
-          with open(out_path, "wb") as out:
-              out.write(struct.pack("<4sII", b"GPAK", 1, len(merged)))
-              for k, dst_off, sz in index_records:
-                  kb = k.encode("utf-8")
-                  out.write(struct.pack("<H", len(kb)))
-                  out.write(kb)
-                  out.write(struct.pack("<QQ", dst_off, sz))
-              for _, fobj, src_off, sz in merged:
-                  fobj.seek(src_off)
-                  rem = sz
-                  while rem > 0:
-                      chunk = fobj.read(min(rem, 4 * 1024 * 1024))
-                      if not chunk:
-                          raise RuntimeError("Unexpected EOF reading source pak")
-                      out.write(chunk)
-                      rem -= len(chunk)
+              dummy_idx = {k: [16, sz] for k, _, _, sz in merged}
+              table_len = len(json.dumps(dummy_idx, separators=(",", ":"), ensure_ascii=True).encode("utf-8")) + 128
+              idx_bytes = b""
+              for _ in range(4):
+                  cur = 16 + table_len
+                  idx_map = {}
+                  for k, _, _, sz in merged:
+                      idx_map[k] = [cur, sz]
+                      cur += sz
+                  raw = json.dumps(idx_map, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+                  if len(raw) <= table_len:
+                      idx_bytes = raw + (b" " * (table_len - len(raw)))
+                      break
+                  table_len = len(raw) + 128
+              assert idx_bytes, "Failed to stabilize GPAK JSON index size"
 
-          keys = [k for k, _, _ in index_records]
-          key_set = set(keys)
-          assert "offline_db.json" in key_set, "Missing offline_db.json"
-          assert "ui_layout_manifest.json" in key_set, "Missing ui_layout_manifest.json"
-          assert "native_atlas.json" in key_set, "Missing native_atlas.json"
-          ui_cnt = sum(1 for k in keys if k.startswith("native_ui/"))
-          crater_cnt = sum(1 for k in keys if k.lower().endswith("/crater.png"))
-          swf_cnt = sum(1 for k in keys if k.lower().endswith((".swf", ".wasm")))
-          print(f"GunnyOfflineNative.pak built: {len(keys)} entries, {os.path.getsize(out_path)/1024/1024:.2f} MB, ui={ui_cnt}, craters={crater_cnt}, swf/wasm={swf_cnt}")
+              with open(out_path, "wb") as out:
+                  out.write(struct.pack("<4sIQ", b"GPAK", 1, len(idx_bytes)))
+                  out.write(idx_bytes)
+                  for _, fobj, src_off, sz in merged:
+                      fobj.seek(src_off)
+                      rem = sz
+                      while rem > 0:
+                          chunk = fobj.read(min(rem, 4 * 1024 * 1024))
+                          if not chunk:
+                              raise RuntimeError("Unexpected EOF reading source pak")
+                          out.write(chunk)
+                          rem -= len(chunk)
+
+          with open(out_path, "rb") as vf:
+              magic, ver, ilen = struct.unpack("<4sIQ", vf.read(16))
+              assert magic == b"GPAK" and ver == 1
+              vmap = json.loads(vf.read(ilen).decode("utf-8"))
+          assert "offline_db.json" in vmap, "Missing offline_db.json"
+          assert "ui_layout_manifest.json" in vmap, "Missing ui_layout_manifest.json"
+          assert "resource/native_v1/native_atlas.json" in vmap, "Missing resource/native_v1/native_atlas.json"
+          ui_cnt = sum(1 for k in vmap if k.startswith("native_ui/"))
+          crater_cnt = sum(1 for k in vmap if k.endswith("/crater.png"))
+          swf_cnt = sum(1 for k in vmap if k.endswith((".swf", ".wasm")))
+          print(f"GunnyOfflineNative.pak built: {len(vmap)} entries, {os.path.getsize(out_path)/1024/1024:.2f} MB, ui={ui_cnt}, craters={crater_cnt}, swf/wasm={swf_cnt}")
           assert ui_cnt >= 2000, f"Too few native_ui entries: {ui_cnt}"
           assert crater_cnt >= 50, f"Too few crater entries: {crater_cnt}"
           assert swf_cnt == 0, f"Unexpected swf/wasm entries: {swf_cnt}"
