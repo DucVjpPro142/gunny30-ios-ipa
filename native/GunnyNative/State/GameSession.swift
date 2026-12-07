@@ -23,6 +23,14 @@ final class GameSession: GunnySocketDelegate {
 
     private(set) var selfPlayer = PlayerProfile()
     private(set) var isProcessorReady = false
+    private(set) var pvePermission: String = ""
+    private(set) var questEntries: [QuestEntry] = []
+    private(set) var liveQuestProgress: [Int: LiveQuestProgressSnapshot] = [:]
+    private(set) var latestFusionPreview: [FusionPreviewItem] = []
+
+    var claimableQuestCount: Int {
+        mergedQuestEntries().filter { $0.canClaim && !$0.isComplete }.count
+    }
 
     // BagType 0 = EquipBag (0..30 = equipped slots, 31.. = inventory), BagType 1 = PropBag, BagType 12 = StoreBag
     private(set) var equipBag: [Int: InventoryItem] = [:]
@@ -99,6 +107,10 @@ final class GameSession: GunnySocketDelegate {
                 self.propBag.removeAll()
                 self.storeBag.removeAll()
                 self.isProcessorReady = false
+                self.pvePermission = ""
+                self.questEntries = []
+                self.liveQuestProgress.removeAll()
+                self.latestFusionPreview.removeAll()
                 self.socket.connect(endpoint: endpoint)
                 completion(.success(()))
             }
@@ -109,6 +121,10 @@ final class GameSession: GunnySocketDelegate {
         socket.disconnect()
         currentRoom = nil
         livings.removeAll()
+        pvePermission = ""
+        questEntries = []
+        liveQuestProgress.removeAll()
+        latestFusionPreview.removeAll()
         route = .launcher
     }
 
@@ -149,6 +165,23 @@ final class GameSession: GunnySocketDelegate {
         socket.send(pkt)
     }
 
+    func createDungeonRoom(name: String = "Ải Viễn Chinh Native") {
+        createRoom(name: name, roomType: 4, timeType: 3)
+    }
+
+    func isPveDifficultyUnlocked(copyId: Int, hardLevel: Int) -> Bool {
+        guard copyId > 0 else { return true }
+        if pvePermission.isEmpty {
+            // Khi chưa nhận pvePermission, mặc định cho phép Dễ (0) và Thường (1)
+            return hardLevel <= 1
+        }
+        let chars = Array(pvePermission)
+        guard copyId <= chars.count else { return true }
+        let thresholds: [Character] = ["1", "3", "7", "F"]
+        let idx = max(0, min(3, hardLevel))
+        return chars[copyId - 1] >= thresholds[idx]
+    }
+
     func joinRoom(roomId: Int, password: String = "") {
         var pkt = GSPacketOut(code: 94, clientId: Int32(selfPlayer.id))
         pkt.writeInt(1) // GAME_ROOM_LOGIN
@@ -169,19 +202,27 @@ final class GameSession: GunnySocketDelegate {
         socket.send(pkt)
     }
 
-    func updateRoomSetup(mapId: Int, roomType: Int, timeType: Int, gameMode: Int = 0) {
+    func updateRoomSetup(
+        mapId: Int,
+        roomType: Int,
+        timeType: Int,
+        hardLevel: Int = 0,
+        levelLimits: Int = 0,
+        isOpenBoss: Bool = false,
+        password: String = "",
+        roomName: String? = nil
+    ) {
         var pkt = GSPacketOut(code: 94, clientId: Int32(selfPlayer.id))
         pkt.writeInt(2) // GAME_ROOM_SETUP_CHANGE
         pkt.writeInt(Int32(mapId))
         pkt.writeByte(roomType)
-        pkt.writeBoolean(false)
-        pkt.writeUTF("")
-        pkt.writeUTF(currentRoom?.name ?? "Gunny Native")
+        pkt.writeBoolean(isOpenBoss)
+        pkt.writeUTF(password)
+        pkt.writeUTF(roomName ?? currentRoom?.name ?? "Gunny Native")
         pkt.writeByte(timeType)
-        pkt.writeByte(0)
-        pkt.writeInt(0)
-        pkt.writeBoolean(false)
-        pkt.writeInt(0)
+        pkt.writeByte(hardLevel)
+        pkt.writeInt(Int32(levelLimits))
+        pkt.writeBoolean(false) // isCrosszone
         socket.send(pkt)
     }
 
@@ -244,10 +285,123 @@ final class GameSession: GunnySocketDelegate {
         socket.send(pkt)
     }
 
+    func buyShopGoods(goodsId: Int, tierType: Int, dress: Bool = false, place: Int = 0, count: Int = 1) {
+        let safeCount = max(1, min(99, count))
+        var pkt = GSPacketOut(code: 44, clientId: Int32(selfPlayer.id))
+        pkt.writeInt(Int32(safeCount))
+        for i in 0..<safeCount {
+            pkt.writeInt(Int32(goodsId))
+            pkt.writeInt(Int32(tierType))
+            pkt.writeUTF("")
+            pkt.writeBoolean(dress && i == 0)
+            pkt.writeUTF("")
+            pkt.writeInt(Int32(i == 0 ? place : 0))
+        }
+        socket.send(pkt)
+    }
+
     func strengthenEquipment(useConsortiaBonus: Bool = false) {
         var pkt = GSPacketOut(code: 59, clientId: Int32(selfPlayer.id))
         pkt.writeBoolean(useConsortiaBonus)
         socket.send(pkt)
+    }
+
+    func composeEquipment(useConsortiaBonus: Bool = false) {
+        var pkt = GSPacketOut(code: 58, clientId: Int32(selfPlayer.id))
+        pkt.writeBoolean(useConsortiaBonus)
+        socket.send(pkt)
+    }
+
+    func requestFusionPreview() {
+        latestFusionPreview.removeAll()
+        var pkt = GSPacketOut(code: 78, clientId: Int32(selfPlayer.id))
+        pkt.writeByte(0)
+        socket.send(pkt)
+    }
+
+    func executeFusion() {
+        var pkt = GSPacketOut(code: 78, clientId: Int32(selfPlayer.id))
+        pkt.writeByte(1)
+        socket.send(pkt)
+    }
+
+    func acceptQuests(_ questIds: [Int]) {
+        guard !questIds.isEmpty else { return }
+        var pkt = GSPacketOut(code: 176, clientId: Int32(selfPlayer.id))
+        pkt.writeInt(Int32(questIds.count))
+        for id in questIds {
+            pkt.writeInt(Int32(id))
+        }
+        socket.send(pkt)
+    }
+
+    func claimQuest(questId: Int, selectedRewardItemId: Int = 0) {
+        var pkt = GSPacketOut(code: 179, clientId: Int32(selfPlayer.id))
+        pkt.writeInt(Int32(questId))
+        pkt.writeInt(Int32(selectedRewardItemId))
+        socket.send(pkt)
+    }
+
+    func refreshQuests(autoAcceptUnlocked: Bool = true, completion: (() -> Void)? = nil) {
+        guard let ep = endpoint, selfPlayer.id > 0 else {
+            completion?()
+            return
+        }
+        api.fetchQuests(endpoint: ep, userId: selfPlayer.id) { [weak self] resp in
+            guard let self = self else {
+                completion?()
+                return
+            }
+            guard let resp = resp else {
+                completion?()
+                return
+            }
+            self.pvePermission = resp.pvePermission
+            var entries = resp.quests
+            if autoAcceptUnlocked {
+                let unacceptedIds = Array(entries.filter { !$0.isAccepted }.map { $0.id }.prefix(30))
+                if !unacceptedIds.isEmpty {
+                    self.acceptQuests(unacceptedIds)
+                    let acceptedSet = Set(unacceptedIds)
+                    for idx in entries.indices where acceptedSet.contains(entries[idx].id) {
+                        entries[idx].isAccepted = true
+                    }
+                }
+            }
+            self.questEntries = entries
+            NotificationCenter.default.post(name: .gunnyQuestsUpdated, object: nil)
+            completion?()
+        }
+    }
+
+    func mergedQuestEntries() -> [QuestEntry] {
+        let merged: [QuestEntry] = questEntries.map { entry in
+            var q = entry
+            if let snap = liveQuestProgress[q.id] {
+                let updatedConds: [QuestConditionItem] = q.conditions.enumerated().map { idx, cond in
+                    var c = cond
+                    let slot = (c.id >= 1 && c.id <= 4) ? (c.id - 1) : idx
+                    let remaining = (slot >= 0 && slot < 4 && slot < snap.conditionRemaining.count)
+                        ? snap.conditionRemaining[slot]
+                        : 0
+                    c.current = c.target > 0 ? max(0, c.target - remaining) : (remaining <= 0 ? 1 : 0)
+                    c.isComplete = (remaining <= 0)
+                    return c
+                }
+                let allMandatoryDone = updatedConds.allSatisfy { $0.isComplete || $0.isOptional }
+                q.conditions = updatedConds
+                q.isComplete = snap.isComplete
+                q.repeatFinish = snap.repeatFinish
+                q.randDouble = max(1, snap.randDouble)
+                q.canClaim = !q.isComplete && allMandatoryDone && (!updatedConds.isEmpty || q.isAccepted)
+            }
+            return q
+        }
+        return merged.sorted { a, b in
+            let pa = a.canClaim && !a.isComplete ? 0 : (!a.isComplete ? 1 : 2)
+            let pb = b.canClaim && !b.isComplete ? 0 : (!b.isComplete ? 1 : 2)
+            return pa < pb
+        }
     }
 
     func claimMailAttachments(mailId: Int) {
@@ -455,26 +609,127 @@ final class GameSession: GunnySocketDelegate {
             }
         case 38:
             handlePrivateInfo(&pkg)
+        case 44:
+            GunnySoundManager.shared.play(id: "008")
+            NotificationCenter.default.post(name: .gunnyShopPurchased, object: nil)
+            notifyInventoryUpdated()
+        case 58:
+            let resByte = pkg.readUInt8()
+            let ok = (resByte == 0)
+            GunnySoundManager.shared.play(id: ok ? "063" : "064")
+            let ev = ForgeResultEvent(
+                kind: .compose,
+                isSuccess: ok,
+                message: ok ? "✨ Hợp thành chỉ số THÀNH CÔNG!" : "💥 Hợp thành thất bại, đá đã tiêu hao."
+            )
+            NotificationCenter.default.post(name: .gunnyForgeResult, object: ev)
+            onToastMessage?(ev.message)
+            notifyInventoryUpdated()
         case 59:
-            onToastMessage?("Đã thực hiện cường hoá tại Tiệm Rèn!")
-            onInventoryUpdated?()
+            let status = pkg.readUInt8()
+            let isSuccess = pkg.readBoolean()
+            let ok = (status == 0 && isSuccess)
+            GunnySoundManager.shared.play(id: ok ? "063" : "064")
+            let ev = ForgeResultEvent(
+                kind: .strengthen,
+                isSuccess: ok,
+                message: ok ? "🔥 Cường hoá THÀNH CÔNG RỰC RỠ!" : "💥 Cường hoá thất bại!"
+            )
+            NotificationCenter.default.post(name: .gunnyForgeResult, object: ev)
+            onToastMessage?(ev.message)
+            notifyInventoryUpdated()
         case 64:
             handleGridGoods(&pkg)
         case 67:
             handlePublicPlayerInfo(&pkg)
+        case 76:
+            let cnt = max(0, min(32, Int(pkg.readInt())))
+            var rows: [(Int, Int, Int)] = []
+            for _ in 0..<cnt {
+                let tid = Int(pkg.readInt())
+                let valid = Int(pkg.readInt())
+                let rate = Int(pkg.readInt())
+                rows.append((tid, valid, rate))
+            }
+            let isBind = pkg.readBoolean()
+            latestFusionPreview = rows.map {
+                FusionPreviewItem(templateId: $0.0, validDate: $0.1, ratePercent: $0.2, isBind: isBind)
+            }
+            NotificationCenter.default.post(name: .gunnyFusionPreview, object: nil)
+        case 78:
+            let ok = pkg.readBoolean()
+            GunnySoundManager.shared.play(id: ok ? "063" : "064")
+            let ev = ForgeResultEvent(
+                kind: .fusion,
+                isSuccess: ok,
+                message: ok ? "⚗️ Dung luyện THÀNH CÔNG! Nhận đồ tại ô Kết quả!" : "💥 Dung luyện thất bại!"
+            )
+            NotificationCenter.default.post(name: .gunnyForgeResult, object: ev)
+            onToastMessage?(ev.message)
+            notifyInventoryUpdated()
         case 91:
             handleBattlePacket(&pkg)
         case 94:
             handleRoomPacket(&pkg)
         case 113:
             onToastMessage?("Đã nhận vật phẩm đính kèm vào Túi Đồ!")
-            onInventoryUpdated?()
+            notifyInventoryUpdated()
+        case 178:
+            let cnt = max(0, min(500, Int(pkg.readInt())))
+            for _ in 0..<cnt {
+                let qid = Int(pkg.readInt())
+                let isComp = pkg.readBoolean()
+                let c1 = Int(pkg.readInt())
+                let c2 = Int(pkg.readInt())
+                let c3 = Int(pkg.readInt())
+                let c4 = Int(pkg.readInt())
+                pkg.skipDate()
+                let rep = Int(pkg.readInt())
+                let rand = Int(pkg.readInt())
+                let exist = pkg.readBoolean()
+                liveQuestProgress[qid] = LiveQuestProgressSnapshot(
+                    questId: qid,
+                    isComplete: isComp,
+                    conditionRemaining: [c1, c2, c3, c4],
+                    repeatFinish: rep,
+                    randDouble: rand,
+                    isExist: exist
+                )
+            }
+            NotificationCenter.default.post(name: .gunnyQuestsUpdated, object: nil)
+        case 179:
+            let qid = Int(pkg.readInt())
+            GunnySoundManager.shared.play(id: "063")
+            if questEntries.contains(where: { $0.id == qid }) {
+                liveQuestProgress[qid] = LiveQuestProgressSnapshot(
+                    questId: qid,
+                    isComplete: true,
+                    conditionRemaining: [0, 0, 0, 0],
+                    repeatFinish: 0,
+                    randDouble: 1,
+                    isExist: true
+                )
+            }
+            NotificationCenter.default.post(name: .gunnyQuestsUpdated, object: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.refreshQuests(autoAcceptUnlocked: true)
+            }
         case 227:
             isProcessorReady = true
             requestHallRoomList()
         default:
             break
         }
+    }
+
+    private func notifyPlayerUpdated() {
+        onPlayerUpdated?()
+        NotificationCenter.default.post(name: .gunnyPlayerUpdated, object: nil)
+    }
+
+    private func notifyInventoryUpdated() {
+        onInventoryUpdated?()
+        NotificationCenter.default.post(name: .gunnyInventoryUpdated, object: nil)
     }
 
     private func appendChat(_ item: ChatMessageItem) {
@@ -507,7 +762,8 @@ final class GameSession: GunnySocketDelegate {
         selfPlayer.fightPower = Int(pkg.readInt())
 
         route = .hall
-        onPlayerUpdated?()
+        notifyPlayerUpdated()
+        refreshQuests(autoAcceptUnlocked: true)
     }
 
     private func handlePrivateInfo(_ pkg: inout GSPacketIn) {
@@ -516,7 +772,7 @@ final class GameSession: GunnySocketDelegate {
         _ = pkg.readInt() // score
         selfPlayer.gold = Int(pkg.readInt())
         selfPlayer.giftToken = Int(pkg.readInt())
-        onPlayerUpdated?()
+        notifyPlayerUpdated()
     }
 
     private func handlePublicPlayerInfo(_ pkg: inout GSPacketIn) {
@@ -558,7 +814,7 @@ final class GameSession: GunnySocketDelegate {
         _ = pkg.readUTF()
         let fp = Int(pkg.readInt())
         if fp > 0 { selfPlayer.fightPower = fp }
-        onPlayerUpdated?()
+        notifyPlayerUpdated()
     }
 
     private func handleGridGoods(_ pkg: inout GSPacketIn) {
@@ -628,7 +884,7 @@ final class GameSession: GunnySocketDelegate {
                 setBagSlot(bagType: bagType, slot: slot, item: nil)
             }
         }
-        onInventoryUpdated?()
+        notifyInventoryUpdated()
     }
 
     private func setBagSlot(bagType: Int, slot: Int, item: InventoryItem?) {

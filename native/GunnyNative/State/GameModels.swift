@@ -96,6 +96,9 @@ struct ItemTemplate {
     let p6: Int // Weapon maxAngle
     let p7: Int // Weapon base damage
     let p8: Int
+    var canCompose: Bool = false
+    var fusionType: Int = 0
+    var level: Int = 1
 }
 
 struct MapMeta {
@@ -367,4 +370,207 @@ struct BattleSettlementState {
     let maxPicks: Int
     let isBossStageCard: Bool
     let hasNextMissionStage: Bool
+}
+
+extension Notification.Name {
+    static let gunnyPlayerUpdated = Notification.Name("gunnyPlayerUpdated")
+    static let gunnyInventoryUpdated = Notification.Name("gunnyInventoryUpdated")
+    static let gunnyForgeResult = Notification.Name("gunnyForgeResult")
+    static let gunnyFusionPreview = Notification.Name("gunnyFusionPreview")
+    static let gunnyQuestsUpdated = Notification.Name("gunnyQuestsUpdated")
+    static let gunnyShopPurchased = Notification.Name("gunnyShopPurchased")
+}
+
+enum ShopCurrencyKind: Equatable {
+    case money      // -1: Xu
+    case offer      // -2: Công trạng
+    case gold       // -3: Vàng
+    case giftToken  // -4: Lễ kim
+    case medal      // -6, -300, 11408: Huân chương
+    case other(Int)
+
+    static func from(code: Int) -> ShopCurrencyKind {
+        switch code {
+        case -1: return .money
+        case -2: return .offer
+        case -3: return .gold
+        case -4: return .giftToken
+        case -6, -300, 11408: return .medal
+        default: return .other(code)
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .money: return "Xu"
+        case .offer: return "Công trạng"
+        case .gold: return "Vàng"
+        case .giftToken: return "Lễ kim"
+        case .medal: return "Huân chương"
+        case .other(let c): return "Vé #\(c)"
+        }
+    }
+
+    var iconEmoji: String {
+        switch self {
+        case .money: return "💎"
+        case .offer: return "🎖"
+        case .gold: return "🪙"
+        case .giftToken: return "🎁"
+        case .medal: return "🏅"
+        case .other: return "🎟"
+        }
+    }
+}
+
+struct ShopPriceTier: Equatable {
+    let tierType: Int // 1 = A, 2 = B, 3 = C
+    let unit: Int     // buyType == 0 => ngày (0 = Vĩnh viễn); buyType == 1 => số lượng
+    let currencyCode: Int
+    let priceValue: Int
+    let buyType: Int
+
+    var currency: ShopCurrencyKind { ShopCurrencyKind.from(code: currencyCode) }
+
+    var unitDescription: String {
+        if buyType == 0 {
+            return unit == 0 ? "Vĩnh viễn" : "\(unit) ngày"
+        } else {
+            return "x\(max(1, unit))"
+        }
+    }
+}
+
+struct ShopItemListing {
+    let id: Int // Shop.ID (dùng cho BUY_GOODS Code = 44)
+    let shopId: Int
+    let templateId: Int
+    let buyType: Int
+    let isBind: Int
+    let isVouch: Int
+    let label: Int
+    let beat: Int
+    let isCheap: Bool
+    let limitCount: Int
+    let tiers: [ShopPriceTier]
+}
+
+struct PveDungeonMeta {
+    let id: Int
+    let name: String
+    let type: Int
+    let levelLimits: Int
+    let pic: String
+    let description: String
+    let ordering: Int
+    let adviceTips: String
+    let bossFightNeedMoney: String
+    let hasSimple: Bool
+    let hasNormal: Bool
+    let hasHard: Bool
+    let hasTerror: Bool
+    let simpleDrops: [Int]
+    let normalDrops: [Int]
+    let hardDrops: [Int]
+    let terrorDrops: [Int]
+
+    func hasDifficulty(_ hardLevel: Int) -> Bool {
+        switch hardLevel {
+        case 0: return hasSimple
+        case 1: return hasNormal
+        case 2: return hasHard
+        case 3: return hasTerror
+        default: return false
+        }
+    }
+
+    var firstAvailableDifficulty: Int {
+        for lv in 0...3 where hasDifficulty(lv) { return lv }
+        return 0
+    }
+
+    func drops(for hardLevel: Int) -> [Int] {
+        switch hardLevel {
+        case 0: return simpleDrops
+        case 1: return normalDrops
+        case 2: return hardDrops
+        case 3: return terrorDrops
+        default: return simpleDrops
+        }
+    }
+}
+
+struct QuestConditionItem {
+    let id: Int
+    let type: Int
+    let title: String
+    var current: Int
+    let target: Int
+    var isComplete: Bool
+    let isOptional: Bool
+}
+
+struct QuestRewardItem {
+    let templateId: Int
+    let count: Int
+    let validDate: Int
+    let isSelect: Bool
+    let strengthenLevel: Int
+    let attackCompose: Int
+    let defendCompose: Int
+    let agilityCompose: Int
+    let luckCompose: Int
+    let isBind: Bool
+}
+
+struct QuestEntry {
+    let id: Int
+    let questType: Int // 0 = Chính tuyến, 1 = Phụ tuyến, 2 = Hàng ngày, 3+ = Sự kiện
+    let title: String
+    let detail: String
+    let objective: String
+    let needMinLevel: Int
+    let needMaxLevel: Int
+    let canRepeat: Bool
+    var repeatFinish: Int
+    var randDouble: Int
+    var isAccepted: Bool
+    var isComplete: Bool
+    var canClaim: Bool
+    let gp: Int
+    let gold: Int
+    let money: Int
+    let giftToken: Int
+    let medal: Int
+    let offer: Int
+    let itemRewards: [QuestRewardItem]
+    var conditions: [QuestConditionItem]
+}
+
+struct LiveQuestProgressSnapshot {
+    let questId: Int
+    let isComplete: Bool
+    let conditionRemaining: [Int] // Condition1..Condition4
+    let repeatFinish: Int
+    let randDouble: Int
+    let isExist: Bool
+}
+
+enum ForgeOperationKind: String {
+    case strengthen
+    case compose
+    case fusion
+}
+
+struct ForgeResultEvent {
+    let kind: ForgeOperationKind
+    let isSuccess: Bool
+    let message: String
+}
+
+struct FusionPreviewItem {
+    let templateId: Int
+    let validDate: Int
+    let ratePercent: Int
+    let isBind: Bool
 }

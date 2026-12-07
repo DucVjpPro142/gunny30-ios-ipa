@@ -9,15 +9,26 @@ final class BagEquipViewController: UIViewController, UICollectionViewDataSource
 
     private var displayedItems: [InventoryItem] = []
     private var selectedItem: InventoryItem?
+    private var observers: [NSObjectProtocol] = []
+
+    deinit {
+        for obs in observers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(white: 0.02, alpha: 0.90)
         buildUI()
-        GameSession.shared.onInventoryUpdated = { [weak self] in
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: .gunnyInventoryUpdated, object: nil, queue: .main) { [weak self] _ in
             self?.reloadBagData()
             self?.avatarView.configure(with: GameSession.shared.selfPlayer)
-        }
+        })
+        observers.append(nc.addObserver(forName: .gunnyPlayerUpdated, object: nil, queue: .main) { [weak self] _ in
+            self?.avatarView.configure(with: GameSession.shared.selfPlayer)
+        })
         reloadBagData()
     }
 
@@ -61,9 +72,23 @@ final class BagEquipViewController: UIViewController, UICollectionViewDataSource
         equipActionBtn.isHidden = true
         equipActionBtn.addTarget(self, action: #selector(tapEquipOrUnequip), for: .touchUpInside)
 
+        let shopShortcutBtn = GunnyTheme.makeActionButton(title: "🛒 Cửa Hàng", bg: UIColor(red: 0.16, green: 0.45, blue: 0.65, alpha: 1.0), fontSize: 11)
+        shopShortcutBtn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        shopShortcutBtn.addTarget(self, action: #selector(tapOpenShop), for: .touchUpInside)
+
+        let forgeShortcutBtn = GunnyTheme.makeActionButton(title: "⚒ Tiệm Rèn", bg: UIColor(red: 0.56, green: 0.30, blue: 0.14, alpha: 1.0), fontSize: 11)
+        forgeShortcutBtn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        forgeShortcutBtn.addTarget(self, action: #selector(tapOpenForge), for: .touchUpInside)
+
+        let shortcutRow = UIStackView(arrangedSubviews: [shopShortcutBtn, forgeShortcutBtn])
+        shortcutRow.translatesAutoresizingMaskIntoConstraints = false
+        shortcutRow.axis = .horizontal
+        shortcutRow.spacing = 6
+        shortcutRow.distribution = .fillEqually
+
         avatarView.configure(with: GameSession.shared.selfPlayer)
 
-        let views: [UIView] = [titleLbl, closeBtn, tabSeg, avatarView, detailLabel, equipActionBtn, collectionView!]
+        let views: [UIView] = [titleLbl, closeBtn, tabSeg, avatarView, detailLabel, equipActionBtn, shortcutRow, collectionView!]
         for v in views {
             panel.addSubview(v)
         }
@@ -87,14 +112,19 @@ final class BagEquipViewController: UIViewController, UICollectionViewDataSource
             avatarView.topAnchor.constraint(equalTo: titleLbl.bottomAnchor, constant: 12),
             avatarView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 14),
             avatarView.widthAnchor.constraint(equalTo: panel.widthAnchor, multiplier: 0.25),
-            avatarView.heightAnchor.constraint(equalTo: panel.heightAnchor, multiplier: 0.52),
+            avatarView.heightAnchor.constraint(equalTo: panel.heightAnchor, multiplier: 0.44),
 
             detailLabel.topAnchor.constraint(equalTo: avatarView.bottomAnchor, constant: 6),
             detailLabel.leadingAnchor.constraint(equalTo: avatarView.leadingAnchor),
             detailLabel.trailingAnchor.constraint(equalTo: avatarView.trailingAnchor),
 
-            equipActionBtn.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: 8),
+            equipActionBtn.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: 6),
             equipActionBtn.centerXAnchor.constraint(equalTo: avatarView.centerXAnchor),
+
+            shortcutRow.leadingAnchor.constraint(equalTo: avatarView.leadingAnchor),
+            shortcutRow.trailingAnchor.constraint(equalTo: avatarView.trailingAnchor),
+            shortcutRow.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -12),
+            shortcutRow.heightAnchor.constraint(equalToConstant: 32),
 
             collectionView.topAnchor.constraint(equalTo: titleLbl.bottomAnchor, constant: 14),
             collectionView.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 14),
@@ -186,6 +216,20 @@ final class BagEquipViewController: UIViewController, UICollectionViewDataSource
         case 17, 31: return 15 // Offhand
         default: return nil
         }
+    }
+
+    @objc private func tapOpenShop() {
+        GunnySoundManager.shared.playButtonClick()
+        let vc = ShopViewController()
+        vc.modalPresentationStyle = .fullScreen
+        present(vc, animated: true)
+    }
+
+    @objc private func tapOpenForge() {
+        GunnySoundManager.shared.playButtonClick()
+        let vc = ForgeViewController()
+        vc.modalPresentationStyle = .fullScreen
+        present(vc, animated: true)
     }
 
     @objc private func closeTapped() {

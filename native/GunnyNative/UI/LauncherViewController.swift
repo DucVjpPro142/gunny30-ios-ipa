@@ -1,6 +1,11 @@
 import UIKit
 
 final class LauncherViewController: UIViewController {
+    private let bgImageView = UIImageView()
+    private let maleCharacterView = UIImageView()
+    private let femaleCharacterView = UIImageView()
+    private let card = GunnyTheme.makePanel(corner: 20, borderGold: true)
+
     private let serverField = UITextField()
     private let usernameField = UITextField()
     private let passwordField = UITextField()
@@ -18,17 +23,53 @@ final class LauncherViewController: UIViewController {
         loadSavedDefaults()
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let safeWidth = view.safeAreaLayoutGuide.layoutFrame.width
+        let sideMargin = (safeWidth - card.frame.width) * 0.5
+        let showCharacters = sideMargin >= 96
+        maleCharacterView.isHidden = !showCharacters
+        femaleCharacterView.isHidden = !showCharacters
+    }
+
     private func buildUI() {
         let safe = view.safeAreaLayoutGuide
-        let card = GunnyTheme.makePanel(corner: 20, borderGold: true)
+
+        bgImageView.translatesAutoresizingMaskIntoConstraints = false
+        bgImageView.contentMode = .scaleAspectFill
+        bgImageView.clipsToBounds = true
+        bgImageView.image = AssetManager.shared.bundledUIImage(named: "active")
+        view.addSubview(bgImageView)
+
+        let darkOverlay = UIView()
+        darkOverlay.translatesAutoresizingMaskIntoConstraints = false
+        darkOverlay.backgroundColor = UIColor(red: 0.08, green: 0.04, blue: 0.02, alpha: 0.68)
+        view.addSubview(darkOverlay)
+
+        maleCharacterView.translatesAutoresizingMaskIntoConstraints = false
+        maleCharacterView.contentMode = .scaleAspectFit
+        maleCharacterView.alpha = 0.88
+        maleCharacterView.isUserInteractionEnabled = false
+        maleCharacterView.image = AssetManager.shared.bundledUIImage(named: "male")
+        view.addSubview(maleCharacterView)
+
+        femaleCharacterView.translatesAutoresizingMaskIntoConstraints = false
+        femaleCharacterView.contentMode = .scaleAspectFit
+        femaleCharacterView.alpha = 0.88
+        femaleCharacterView.isUserInteractionEnabled = false
+        femaleCharacterView.image = AssetManager.shared.bundledUIImage(named: "female")
+        view.addSubview(femaleCharacterView)
+
         view.addSubview(card)
 
         let titleLbl = UILabel()
         titleLbl.translatesAutoresizingMaskIntoConstraints = false
-        titleLbl.text = "🎯 GUNNY 3.0 NATIVE iOS"
-        titleLbl.font = .systemFont(ofSize: 24, weight: .black)
+        titleLbl.text = "🎯 GUNNY 3.0 NATIVE iOS • v3.2.0"
+        titleLbl.font = .systemFont(ofSize: 23, weight: .black)
         titleLbl.textColor = GunnyTheme.gold
         titleLbl.textAlignment = .center
+        titleLbl.adjustsFontSizeToFitWidth = true
+        titleLbl.minimumScaleFactor = 0.78
 
         let subLbl = UILabel()
         subLbl.translatesAutoresizingMaskIntoConstraints = false
@@ -66,6 +107,7 @@ final class LauncherViewController: UIViewController {
         statusLabel.font = .systemFont(ofSize: 12, weight: .medium)
         statusLabel.textColor = GunnyTheme.sky
         statusLabel.textAlignment = .center
+        statusLabel.numberOfLines = 2
         statusLabel.text = "Mẹo: Bấm nút [📱 iPhone] trên GunnyClient PC rồi quét mã QR để tự điền cả Khoá Chủ Phòng!"
 
         loginButton.addTarget(self, action: #selector(tapLogin), for: .touchUpInside)
@@ -74,11 +116,34 @@ final class LauncherViewController: UIViewController {
             card.addSubview(v)
         }
 
+        let cardWidthRel = card.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.76)
+        cardWidthRel.priority = .defaultHigh
+
         NSLayoutConstraint.activate([
+            bgImageView.topAnchor.constraint(equalTo: view.topAnchor),
+            bgImageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bgImageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bgImageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            darkOverlay.topAnchor.constraint(equalTo: view.topAnchor),
+            darkOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            darkOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            darkOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
             card.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             card.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
-            card.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.78),
-            card.widthAnchor.constraint(lessThanOrEqualToConstant: 640),
+            cardWidthRel,
+            card.widthAnchor.constraint(lessThanOrEqualToConstant: 600),
+
+            maleCharacterView.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 12),
+            maleCharacterView.trailingAnchor.constraint(equalTo: card.leadingAnchor, constant: -10),
+            maleCharacterView.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
+            maleCharacterView.heightAnchor.constraint(equalTo: safe.heightAnchor, multiplier: 0.72),
+
+            femaleCharacterView.leadingAnchor.constraint(equalTo: card.trailingAnchor, constant: 10),
+            femaleCharacterView.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -12),
+            femaleCharacterView.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
+            femaleCharacterView.heightAnchor.constraint(equalTo: safe.heightAnchor, multiplier: 0.72),
 
             titleLbl.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
             titleLbl.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
@@ -115,13 +180,16 @@ final class LauncherViewController: UIViewController {
 
     private func styleInput(_ tf: UITextField, placeholder: String) {
         tf.translatesAutoresizingMaskIntoConstraints = false
-        tf.backgroundColor = UIColor(white: 0.05, alpha: 0.85)
+        tf.backgroundColor = UIColor(red: 0.08, green: 0.04, blue: 0.02, alpha: 0.88)
         tf.textColor = .white
         tf.font = .systemFont(ofSize: 14, weight: .medium)
         tf.layer.cornerRadius = 10
         tf.layer.borderWidth = 1
-        tf.layer.borderColor = UIColor(white: 1.0, alpha: 0.2).cgColor
-        tf.attributedPlaceholder = NSAttributedString(string: placeholder, attributes: [.foregroundColor: UIColor(white: 0.5, alpha: 1)])
+        tf.layer.borderColor = GunnyTheme.woodBorder.cgColor
+        tf.attributedPlaceholder = NSAttributedString(
+            string: placeholder,
+            attributes: [.foregroundColor: GunnyTheme.textMuted.withAlphaComponent(0.6)]
+        )
         tf.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 10))
         tf.leftViewMode = .always
         tf.autocorrectionType = .no

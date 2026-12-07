@@ -9,6 +9,12 @@ struct AuthLoginResult {
     let player: PlayerProfile
 }
 
+struct QuestsAPIResponse {
+    let quests: [QuestEntry]
+    let pvePermission: String
+    let fightLabPermission: String
+}
+
 final class NativeAPIClient {
     private let session: URLSession
 
@@ -148,6 +154,87 @@ final class NativeAPIClient {
                 )
             }
             DispatchQueue.main.async { completion(mails) }
+        }.resume()
+    }
+
+    func fetchQuests(endpoint: ServerEndpointConfig, userId: Int, completion: @escaping (QuestsAPIResponse?) -> Void) {
+        guard userId > 0,
+              let req = makeRequest(endpoint: endpoint, path: "/api/nativeMeta.ashx", query: [
+                "action": "quests",
+                "userId": String(userId)
+              ]) else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        session.dataTask(with: req) { data, _, _ in
+            guard let data = data,
+                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  (json["ok"] as? Bool) == true else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+
+            let pvePerm = json["pvePermission"] as? String ?? ""
+            let labPerm = json["fightLabPermission"] as? String ?? ""
+            let rawQuests = json["quests"] as? [[String: Any]] ?? []
+
+            let quests: [QuestEntry] = rawQuests.compactMap { q in
+                let qid = q["id"] as? Int ?? 0
+                guard qid > 0 else { return nil }
+                let rawConds = q["conditions"] as? [[String: Any]] ?? []
+                let conds: [QuestConditionItem] = rawConds.map { c in
+                    QuestConditionItem(
+                        id: c["id"] as? Int ?? 0,
+                        type: c["type"] as? Int ?? 0,
+                        title: c["title"] as? String ?? "",
+                        current: c["current"] as? Int ?? 0,
+                        target: max(1, c["target"] as? Int ?? 1),
+                        isComplete: c["isComplete"] as? Bool ?? false,
+                        isOptional: c["isOptional"] as? Bool ?? false
+                    )
+                }
+                let rawRewards = q["itemRewards"] as? [[String: Any]] ?? []
+                let rewards: [QuestRewardItem] = rawRewards.map { r in
+                    QuestRewardItem(
+                        templateId: r["templateId"] as? Int ?? 0,
+                        count: max(1, r["count"] as? Int ?? 1),
+                        validDate: r["validDate"] as? Int ?? 0,
+                        isSelect: r["isSelect"] as? Bool ?? false,
+                        strengthenLevel: r["strengthenLevel"] as? Int ?? 0,
+                        attackCompose: r["attackCompose"] as? Int ?? 0,
+                        defendCompose: r["defendCompose"] as? Int ?? 0,
+                        agilityCompose: r["agilityCompose"] as? Int ?? 0,
+                        luckCompose: r["luckCompose"] as? Int ?? 0,
+                        isBind: r["isBind"] as? Bool ?? true
+                    )
+                }
+                return QuestEntry(
+                    id: qid,
+                    questType: q["questType"] as? Int ?? 0,
+                    title: q["title"] as? String ?? "Nhiệm vụ #\(qid)",
+                    detail: q["detail"] as? String ?? "",
+                    objective: q["objective"] as? String ?? "",
+                    needMinLevel: q["needMinLevel"] as? Int ?? 1,
+                    needMaxLevel: q["needMaxLevel"] as? Int ?? 99,
+                    canRepeat: q["canRepeat"] as? Bool ?? false,
+                    repeatFinish: q["repeatFinish"] as? Int ?? 0,
+                    randDouble: max(1, q["randDouble"] as? Int ?? 1),
+                    isAccepted: q["isAccepted"] as? Bool ?? true,
+                    isComplete: q["isComplete"] as? Bool ?? false,
+                    canClaim: q["canClaim"] as? Bool ?? false,
+                    gp: q["gp"] as? Int ?? 0,
+                    gold: q["gold"] as? Int ?? 0,
+                    money: q["money"] as? Int ?? 0,
+                    giftToken: q["giftToken"] as? Int ?? 0,
+                    medal: q["medal"] as? Int ?? 0,
+                    offer: q["offer"] as? Int ?? 0,
+                    itemRewards: rewards,
+                    conditions: conds
+                )
+            }
+
+            let resp = QuestsAPIResponse(quests: quests, pvePermission: pvePerm, fightLabPermission: labPerm)
+            DispatchQueue.main.async { completion(resp) }
         }.resume()
     }
 

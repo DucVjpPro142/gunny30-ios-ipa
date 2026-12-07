@@ -19,6 +19,9 @@ final class AssetManager {
     private(set) var balls: [Int: BallMeta] = [:]
     private(set) var weaponBalls: [Int: WeaponBallConfig] = [:]
     private(set) var strengthenRocks: [Int: Int] = [:]
+    private(set) var shopItems: [Int: ShopItemListing] = [:]
+    private(set) var shopTabs: [Int: [Int]] = [:]
+    private(set) var pveDungeons: [PveDungeonMeta] = []
 
     private(set) var atlasSprites: [String: AtlasSpriteMeta] = [:]
     private(set) var atlasAliases: [String: String] = [:]
@@ -202,10 +205,14 @@ final class AssetManager {
             for r in rows where r.count >= 20 {
                 let id = r[0] as? Int ?? 0
                 guard id > 0 else { continue }
+                let cat = r[2] as? Int ?? 0
+                let canComp = r.count >= 21 ? ((r[20] as? Int ?? 0) != 0) : [1, 2, 5, 7, 8, 9, 27].contains(cat)
+                let fusType = r.count >= 22 ? (r[21] as? Int ?? 0) : ([8, 9, 11, 35].contains(cat) ? 1 : 0)
+                let lv = r.count >= 23 ? max(1, r[22] as? Int ?? 1) : 1
                 newItems[id] = ItemTemplate(
                     id: id,
                     name: r[1] as? String ?? "Vật phẩm #\(id)",
-                    categoryId: r[2] as? Int ?? 0,
+                    categoryId: cat,
                     pic: r[3] as? String ?? "",
                     needSex: r[4] as? Int ?? 0,
                     quality: r[5] as? Int ?? 1,
@@ -222,7 +229,10 @@ final class AssetManager {
                     p5: r[16] as? Int ?? 20,
                     p6: r[17] as? Int ?? 65,
                     p7: r[18] as? Int ?? 0,
-                    p8: r[19] as? Int ?? 0
+                    p8: r[19] as? Int ?? 0,
+                    canCompose: canComp,
+                    fusionType: fusType,
+                    level: lv
                 )
             }
         }
@@ -237,6 +247,92 @@ final class AssetManager {
             }
         }
         self.strengthenRocks = newStr
+
+        var newShopItems: [Int: ShopItemListing] = [:]
+        if let arr = json["shopItems"] as? [[String: Any]] {
+            for s in arr {
+                let id = s["id"] as? Int ?? 0
+                let tid = s["templateId"] as? Int ?? 0
+                guard id > 0, tid > 0 else { continue }
+                let buyType = s["buyType"] as? Int ?? 0
+                let rawTiers: [(Int, String, String, String)] = [
+                    (1, "aUnit", "aPrice1", "aValue1"),
+                    (2, "bUnit", "bPrice1", "bValue1"),
+                    (3, "cUnit", "cPrice1", "cValue1")
+                ]
+                var tiers: [ShopPriceTier] = []
+                for (tIdx, uKey, pKey, vKey) in rawTiers {
+                    let unit = s[uKey] as? Int ?? -1
+                    let priceCode = s[pKey] as? Int ?? -1
+                    let priceVal = s[vKey] as? Int ?? 0
+                    if unit >= 0 && priceVal > 0 {
+                        tiers.append(ShopPriceTier(
+                            tierType: tIdx,
+                            unit: unit,
+                            currencyCode: priceCode,
+                            priceValue: priceVal,
+                            buyType: buyType
+                        ))
+                    }
+                }
+                guard !tiers.isEmpty else { continue }
+                newShopItems[id] = ShopItemListing(
+                    id: id,
+                    shopId: s["shopId"] as? Int ?? 1,
+                    templateId: tid,
+                    buyType: buyType,
+                    isBind: s["isBind"] as? Int ?? 1,
+                    isVouch: s["isVouch"] as? Int ?? 0,
+                    label: s["label"] as? Int ?? 0,
+                    beat: s["beat"] as? Int ?? 1,
+                    isCheap: s["isCheap"] as? Bool ?? false,
+                    limitCount: s["limitCount"] as? Int ?? 0,
+                    tiers: tiers
+                )
+            }
+        }
+        self.shopItems = newShopItems
+
+        var newShopTabs: [Int: [Int]] = [:]
+        if let dict = json["shopTabs"] as? [String: [Any]] {
+            for (k, rawIds) in dict {
+                if let tabId = Int(k) {
+                    newShopTabs[tabId] = rawIds.compactMap { $0 as? Int }
+                }
+            }
+        }
+        self.shopTabs = newShopTabs
+
+        var newPve: [PveDungeonMeta] = []
+        if let arr = json["pveList"] as? [[String: Any]] {
+            for p in arr {
+                let id = p["id"] as? Int ?? 0
+                guard id > 0 else { continue }
+                newPve.append(PveDungeonMeta(
+                    id: id,
+                    name: p["name"] as? String ?? "Ải #\(id)",
+                    type: p["type"] as? Int ?? 0,
+                    levelLimits: p["levelLimits"] as? Int ?? 0,
+                    pic: p["pic"] as? String ?? "",
+                    description: p["description"] as? String ?? "",
+                    ordering: p["ordering"] as? Int ?? 0,
+                    adviceTips: p["adviceTips"] as? String ?? "",
+                    bossFightNeedMoney: p["bossFightNeedMoney"] as? String ?? "",
+                    hasSimple: p["hasSimple"] as? Bool ?? false,
+                    hasNormal: p["hasNormal"] as? Bool ?? false,
+                    hasHard: p["hasHard"] as? Bool ?? false,
+                    hasTerror: p["hasTerror"] as? Bool ?? false,
+                    simpleDrops: p["simpleDrops"] as? [Int] ?? [],
+                    normalDrops: p["normalDrops"] as? [Int] ?? [],
+                    hardDrops: p["hardDrops"] as? [Int] ?? [],
+                    terrorDrops: p["terrorDrops"] as? [Int] ?? []
+                ))
+            }
+        }
+        self.pveDungeons = newPve.sorted {
+            if $0.ordering != $1.ordering { return $0.ordering < $1.ordering }
+            return $0.id < $1.id
+        }
     }
 
     func iconPath(for tpl: ItemTemplate) -> String {
@@ -633,6 +729,9 @@ final class AssetManager {
             }
             return def
         }
+        let wingFromPlayer = picAt(8, def: "")
+        let wingFromBot = parts.count > 13 ? picAt(13, def: "") : ""
+        let resolvedWing = !wingFromPlayer.isEmpty ? wingFromPlayer : wingFromBot
         return (
             sFolder,
             picAt(0, def: "default"),
@@ -642,7 +741,47 @@ final class AssetManager {
             picAt(4, def: "default"),
             picAt(5, def: "default"),
             picAt(6, def: "axe"),
-            picAt(8, def: "")
+            resolvedWing
         )
+    }
+
+    static func parseSuitsPic(_ style: String) -> String {
+        let parts = style.components(separatedBy: ",")
+        for idx in [7, 11] {
+            guard idx < parts.count else { continue }
+            let segs = parts[idx].components(separatedBy: "|")
+            let tid = Int(segs[0]) ?? 0
+            if tid > 0, let tpl = AssetManager.shared.items[tid], tpl.categoryId == 13 {
+                return !tpl.pic.isEmpty ? tpl.pic : (segs.count >= 2 ? segs[1] : "")
+            }
+            if idx == 7 && segs.count >= 2 && !segs[1].isEmpty && tid == 0 {
+                return segs[1]
+            }
+        }
+        return ""
+    }
+
+    static func previewProfile(base: PlayerProfile, applying tpl: ItemTemplate) -> PlayerProfile {
+        var copy = base
+        var parts = base.style.components(separatedBy: ",")
+        while parts.count < 16 {
+            parts.append("")
+        }
+        let val = "\(tpl.id)|\(tpl.pic)"
+        switch tpl.categoryId {
+        case 1: parts[0] = val; parts[7] = "" // Hat clears Suit preview
+        case 2: parts[1] = val
+        case 3: parts[2] = val
+        case 4: parts[3] = val
+        case 5: parts[4] = val; parts[7] = "" // Cloth clears Suit preview
+        case 6: parts[5] = val
+        case 7, 27: parts[6] = val; copy.weaponId = tpl.id
+        case 13: parts[7] = val
+        case 15: parts[8] = val
+        case 17, 31: parts[10] = val; copy.deputyWeaponId = tpl.id
+        default: break
+        }
+        copy.style = parts.joined(separator: ",")
+        return copy
     }
 }
