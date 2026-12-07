@@ -119,6 +119,12 @@ struct BallMeta {
     let craterId: Int
     let spinV: Int
     let amount: Int
+    var flyingPartical: String = ""
+    var bombPartical: String = ""
+    var shootSound: String = ""
+    var bombSound: String = ""
+    var isSpin: Bool = false
+    var shake: Bool = false
 }
 
 struct WeaponBallConfig {
@@ -244,6 +250,9 @@ struct BattleLiving {
     var isHidden: Bool = false
     var isNoHole: Bool = false
     var shootCount: Int = 1
+    var livingType: Int = 0
+    var modelId: String = ""
+    var actionStr: String = ""
 }
 
 struct BombActionStep {
@@ -285,4 +294,77 @@ struct BotCustomizerState {
     var atkMult: Double = 1.0
     var instantMatch: Bool = true
     var enableChat: Bool = true
+}
+
+struct AtlasSpriteMeta {
+    let key: String
+    let category: String
+    let inBundle: Bool
+    let relPath: String
+    let cols: Int
+    let rows: Int
+    let frames: Int
+    let fw: Int
+    let fh: Int
+    let fps: Double
+}
+
+struct LivingHitTarget {
+    let targetId: Int
+    let damage: Int
+    let remainingBlood: Int
+    let dander: Int
+    let isCrit: Bool
+}
+
+struct LivingAttackEvent {
+    let attackerId: Int
+    let action: String
+    let hits: [LivingHitTarget]
+}
+
+struct LivingMoveEvent {
+    let livingId: Int
+    let fromPos: CGPoint
+    let toPos: CGPoint
+    let speed: Int
+    let action: String
+    let isJumpOrFall: Bool
+    let isHeavyFall: Bool
+}
+
+struct LivingSpeechEvent {
+    let livingId: Int
+    let message: String
+    let sayType: Int
+}
+
+struct MissionStageBanner {
+    let missionId: Int
+    let name: String
+    let title: String
+    let successTip: String
+    let failureTip: String
+    let sessionId: Int
+    let totalSession: Int
+}
+
+struct FlippedCardItem {
+    let index: Int
+    let actorLivingId: Int
+    let actorName: String
+    let isSelf: Bool
+    let templateId: Int
+    let count: Int
+    let isAuto: Bool
+}
+
+struct BattleSettlementState {
+    let didWin: Bool
+    let gainGP: Int
+    let gainOffer: Int
+    let totalCards: Int
+    let maxPicks: Int
+    let isBossStageCard: Bool
+    let hasNextMissionStage: Bool
 }

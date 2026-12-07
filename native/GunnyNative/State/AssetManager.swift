@@ -8,6 +8,7 @@ final class AssetManager {
     private var frameSheetCache: [String: [SKTexture]] = [:]
     private let cacheLock = NSLock()
     private let diskDir: URL
+    private let remoteCacheDir: URL
     private let urlSession: URLSession
 
     var endpoint: ServerEndpointConfig?
@@ -19,15 +20,111 @@ final class AssetManager {
     private(set) var weaponBalls: [Int: WeaponBallConfig] = [:]
     private(set) var strengthenRocks: [Int: Int] = [:]
 
+    private(set) var atlasSprites: [String: AtlasSpriteMeta] = [:]
+    private(set) var atlasAliases: [String: String] = [:]
+    private(set) var monsterActions: [String: [String: String]] = [:]
+    private(set) var uiFiles: [String: String] = [:]
+
+    var nativeBundleRoot: URL? {
+        Bundle.main.resourceURL?.appendingPathComponent("NativeBundleAssets", isDirectory: true)
+    }
+
     private init() {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
         self.diskDir = base.appendingPathComponent("GunnyNativeAssets", isDirectory: true)
+        self.remoteCacheDir = base.appendingPathComponent("NativeBundleAssets_Remote", isDirectory: true)
         try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: remoteCacheDir, withIntermediateDirectories: true)
 
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 20
         self.urlSession = URLSession(configuration: cfg)
         memImages.countLimit = 450
+
+        loadNativeAtlasManifest()
+    }
+
+    private func loadNativeAtlasManifest() {
+        let manifestURL = nativeBundleRoot?.appendingPathComponent("native_atlas.json")
+            ?? Bundle.main.url(forResource: "native_atlas", withExtension: "json", subdirectory: "NativeBundleAssets")
+            ?? Bundle.main.url(forResource: "native_atlas", withExtension: "json")
+        guard let url = manifestURL,
+              let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return
+        }
+
+        if let ui = root["ui"] as? [String: String] {
+            var parsedUI: [String: String] = [:]
+            for (k, v) in ui {
+                parsedUI[k.lowercased()] = v
+            }
+            self.uiFiles = parsedUI
+        }
+
+        if let monsters = root["monsters"] as? [String: [String: String]] {
+            var parsedMonsters: [String: [String: String]] = [:]
+            for (livingKey, actionMap) in monsters {
+                var lowerActions: [String: String] = [:]
+                for (act, spriteKey) in actionMap {
+                    lowerActions[act.lowercased()] = spriteKey.lowercased()
+                }
+                parsedMonsters[livingKey.lowercased()] = lowerActions
+            }
+            self.monsterActions = parsedMonsters
+        }
+
+        var parsedSprites: [String: AtlasSpriteMeta] = [:]
+        var parsedAliases: [String: String] = [:]
+
+        if let sprites = root["sprites"] as? [String: [String: Any]] {
+            for (rawKey, info) in sprites {
+                let fw = (info["fw"] as? NSNumber)?.intValue ?? 0
+                let fh = (info["fh"] as? NSNumber)?.intValue ?? 0
+                // Filter out 1x1 blank placeholders (e.g. wing_game_15001, living151_die, shootmovie58, shootmovie72)
+                guard fw > 4, fh > 4 else { continue }
+
+                let cols = max(1, (info["cols"] as? NSNumber)?.intValue ?? 1)
+                let rows = max(1, (info["rows"] as? NSNumber)?.intValue ?? 1)
+                let frames = max(1, (info["frames"] as? NSNumber)?.intValue ?? 1)
+                let fps = (info["fps"] as? NSNumber)?.doubleValue ?? 24.0
+                let relPath = info["relPath"] as? String ?? ""
+                guard !relPath.isEmpty else { continue }
+
+                let key = rawKey.lowercased()
+                let meta = AtlasSpriteMeta(
+                    key: key,
+                    category: info["category"] as? String ?? "",
+                    inBundle: info["inBundle"] as? Bool ?? false,
+                    relPath: relPath,
+                    cols: cols,
+                    rows: rows,
+                    frames: frames,
+                    fw: fw,
+                    fh: fh,
+                    fps: fps
+                )
+                parsedSprites[key] = meta
+
+                if let aliases = info["aliases"] as? [String] {
+                    for alias in aliases {
+                        parsedAliases[alias.lowercased()] = key
+                    }
+                }
+            }
+        }
+
+        if let aliases = root["aliases"] as? [String: String] {
+            for (rawAlias, rawTarget) in aliases {
+                let target = rawTarget.lowercased()
+                if parsedSprites[target] != nil {
+                    parsedAliases[rawAlias.lowercased()] = target
+                }
+            }
+        }
+
+        self.atlasSprites = parsedSprites
+        self.atlasAliases = parsedAliases
     }
 
     func applyBootstrapJSON(_ json: [String: Any]) {
@@ -57,17 +154,29 @@ final class AssetManager {
 
         var newBalls: [Int: BallMeta] = [:]
         if let arr = json["balls"] as? [[String: Any]] {
+            let parseBool: (Any?) -> Bool = { val in
+                if let b = val as? Bool { return b }
+                if let n = val as? NSNumber { return n.intValue != 0 }
+                if let s = val as? String { return s == "true" || s == "1" }
+                return false
+            }
             for b in arr {
                 let id = b["id"] as? Int ?? 0
                 guard id > 0 else { continue }
                 newBalls[id] = BallMeta(
                     id: id,
                     name: b["name"] as? String ?? "",
-                    power: b["power"] as? Double ?? 1.0,
+                    power: (b["power"] as? NSNumber)?.doubleValue ?? 1.0,
                     radii: b["radii"] as? Int ?? 45,
                     craterId: b["craterId"] as? Int ?? 101,
                     spinV: b["spinV"] as? Int ?? 0,
-                    amount: b["amount"] as? Int ?? 1
+                    amount: b["amount"] as? Int ?? 1,
+                    flyingPartical: b["flyingPartical"] as? String ?? "",
+                    bombPartical: b["bombPartical"] as? String ?? "",
+                    shootSound: b["shootSound"] as? String ?? "",
+                    bombSound: b["bombSound"] as? String ?? "",
+                    isSpin: parseBool(b["isSpin"]),
+                    shake: parseBool(b["shake"])
                 )
             }
         }
@@ -231,6 +340,283 @@ final class AssetManager {
             self.cacheLock.unlock()
             completion(frames)
         }
+    }
+
+    // MARK: - Native Bundle & Atlas Assets
+
+    func bundledAudioURL(subDir: String, id: String) -> URL? {
+        let cleanId = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanId.isEmpty, let root = nativeBundleRoot else { return nil }
+        let url = root.appendingPathComponent(subDir, isDirectory: true)
+            .appendingPathComponent("\(cleanId).m4a")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    func loadRemoteAudioURL(subDir: String, id: String, completion: @escaping (URL?) -> Void) {
+        let cleanId = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanId.isEmpty else {
+            completion(nil)
+            return
+        }
+
+        if let bundled = bundledAudioURL(subDir: subDir, id: cleanId) {
+            completion(bundled)
+            return
+        }
+
+        let cachedURL = remoteCacheDir
+            .appendingPathComponent(subDir, isDirectory: true)
+            .appendingPathComponent("\(cleanId).m4a")
+        if FileManager.default.fileExists(atPath: cachedURL.path),
+           let attrs = try? FileManager.default.attributesOfItem(atPath: cachedURL.path),
+           (attrs[.size] as? Int ?? 0) > 0 {
+            completion(cachedURL)
+            return
+        }
+
+        let relPath = "/resource/native_v1/\(subDir)/\(cleanId).m4a"
+        guard let ep = endpoint, let url = ep.buildURL(path: relPath) else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+
+        var req = URLRequest(url: url)
+        if !ep.inviteToken.isEmpty { req.setValue(ep.inviteToken, forHTTPHeaderField: "X-Gunny-Invite") }
+        if !ep.hostKey.isEmpty { req.setValue(ep.hostKey, forHTTPHeaderField: "X-Gunny-Host-Key") }
+
+        urlSession.dataTask(with: req) { data, resp, _ in
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+            if code == 200, let data = data, !data.isEmpty {
+                try? FileManager.default.createDirectory(
+                    at: cachedURL.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                do {
+                    try data.write(to: cachedURL, options: .atomic)
+                    DispatchQueue.main.async { completion(cachedURL) }
+                } catch {
+                    DispatchQueue.main.async { completion(nil) }
+                }
+            } else {
+                DispatchQueue.main.async { completion(nil) }
+            }
+        }.resume()
+    }
+
+    func bundledUIImage(named key: String) -> UIImage? {
+        let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty, let root = nativeBundleRoot else { return nil }
+
+        let cacheKey = "native_ui:\(lower)" as NSString
+        if let cached = memImages.object(forKey: cacheKey) {
+            return cached
+        }
+
+        if let relPath = uiFiles[lower] {
+            let url = root.appendingPathComponent(relPath)
+            if FileManager.default.fileExists(atPath: url.path),
+               let img = UIImage(contentsOfFile: url.path) {
+                memImages.setObject(img, forKey: cacheKey)
+                return img
+            }
+        }
+
+        for ext in ["png", "jpg"] {
+            let url = root.appendingPathComponent("ui", isDirectory: true)
+                .appendingPathComponent("\(lower).\(ext)")
+            if FileManager.default.fileExists(atPath: url.path),
+               let img = UIImage(contentsOfFile: url.path) {
+                memImages.setObject(img, forKey: cacheKey)
+                return img
+            }
+        }
+        return nil
+    }
+
+    func loadAtlasAnimation(key: String, fallbackKey: String? = nil, completion: @escaping ([SKTexture]?, Double) -> Void) {
+        let lowerKey = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let resolvedKey = atlasAliases[lowerKey] ?? lowerKey
+
+        guard let meta = atlasSprites[resolvedKey] else {
+            if let fb = fallbackKey, fb.lowercased() != lowerKey {
+                loadAtlasAnimation(key: fb, fallbackKey: nil, completion: completion)
+            } else {
+                DispatchQueue.main.async { completion(nil, 24.0) }
+            }
+            return
+        }
+
+        let cacheKey = "atlas:\(resolvedKey)"
+        cacheLock.lock()
+        if let existing = frameSheetCache[cacheKey] {
+            cacheLock.unlock()
+            DispatchQueue.main.async { completion(existing, meta.fps) }
+            return
+        }
+        cacheLock.unlock()
+
+        let finishWithImage: (UIImage) -> Void = { [weak self] img in
+            guard let self = self else { return }
+            let frames = self.sliceAtlasFrames(image: img, meta: meta)
+            if !frames.isEmpty {
+                self.cacheLock.lock()
+                self.frameSheetCache[cacheKey] = frames
+                self.cacheLock.unlock()
+                DispatchQueue.main.async { completion(frames, meta.fps) }
+            } else if let fb = fallbackKey, fb.lowercased() != lowerKey {
+                self.loadAtlasAnimation(key: fb, fallbackKey: nil, completion: completion)
+            } else {
+                DispatchQueue.main.async { completion(nil, meta.fps) }
+            }
+        }
+
+        if meta.inBundle, let bundleURL = nativeBundleRoot?.appendingPathComponent(meta.relPath),
+           FileManager.default.fileExists(atPath: bundleURL.path),
+           let img = UIImage(contentsOfFile: bundleURL.path) {
+            finishWithImage(img)
+            return
+        }
+
+        let cachedURL = remoteCacheDir.appendingPathComponent(meta.relPath)
+        if FileManager.default.fileExists(atPath: cachedURL.path),
+           let img = UIImage(contentsOfFile: cachedURL.path) {
+            finishWithImage(img)
+            return
+        }
+
+        let remotePath = "/resource/native_v1/\(meta.relPath)"
+        guard let ep = endpoint, let url = ep.buildURL(path: remotePath) else {
+            if let fb = fallbackKey, fb.lowercased() != lowerKey {
+                loadAtlasAnimation(key: fb, fallbackKey: nil, completion: completion)
+            } else {
+                DispatchQueue.main.async { completion(nil, meta.fps) }
+            }
+            return
+        }
+
+        var req = URLRequest(url: url)
+        if !ep.inviteToken.isEmpty { req.setValue(ep.inviteToken, forHTTPHeaderField: "X-Gunny-Invite") }
+        if !ep.hostKey.isEmpty { req.setValue(ep.hostKey, forHTTPHeaderField: "X-Gunny-Host-Key") }
+
+        urlSession.dataTask(with: req) { [weak self] data, resp, _ in
+            guard let self = self else { return }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+            if code == 200, let data = data, let img = UIImage(data: data) {
+                try? FileManager.default.createDirectory(
+                    at: cachedURL.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try? data.write(to: cachedURL, options: .atomic)
+                finishWithImage(img)
+            } else if let fb = fallbackKey, fb.lowercased() != lowerKey {
+                self.loadAtlasAnimation(key: fb, fallbackKey: nil, completion: completion)
+            } else {
+                DispatchQueue.main.async { completion(nil, meta.fps) }
+            }
+        }.resume()
+    }
+
+    private func sliceAtlasFrames(image: UIImage, meta: AtlasSpriteMeta) -> [SKTexture] {
+        guard let cg = image.cgImage else { return [] }
+        let fw = meta.fw
+        let fh = meta.fh
+        guard fw > 4, fh > 4 else { return [] }
+
+        var frames: [SKTexture] = []
+        frames.reserveCapacity(meta.frames)
+
+        outer: for row in 0..<meta.rows {
+            for col in 0..<meta.cols {
+                if frames.count >= meta.frames { break outer }
+                let x = col * fw
+                let y = row * fh
+                guard x + fw <= cg.width, y + fh <= cg.height else { continue }
+                let rect = CGRect(x: x, y: y, width: fw, height: fh)
+                if let sub = cg.cropping(to: rect) {
+                    let tex = SKTexture(cgImage: sub)
+                    tex.filteringMode = .linear
+                    frames.append(tex)
+                }
+            }
+        }
+        return frames
+    }
+
+    func loadBulletFrames(ballId: Int, completion: @escaping ([SKTexture]?, Double) -> Void) {
+        loadAtlasAnimation(key: "bullet\(ballId)", fallbackKey: "bullet1", completion: completion)
+    }
+
+    func loadShootMuzzleFrames(ballId: Int, completion: @escaping ([SKTexture]?, Double) -> Void) {
+        loadAtlasAnimation(key: "shootmovie\(ballId)", fallbackKey: "shootmovie1", completion: completion)
+    }
+
+    func loadExplosionFrames(bombPartical: String, ballId: Int, completion: @escaping ([SKTexture]?, Double) -> Void) {
+        let trimmed = bombPartical.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secondary = "blastoutmovie\(ballId)"
+        let primary: String
+        if trimmed.isEmpty {
+            primary = secondary
+        } else if trimmed.lowercased().hasPrefix("blastoutmovie") {
+            primary = trimmed
+        } else {
+            primary = "blastoutmovie\(trimmed)"
+        }
+
+        if primary.lowercased() != secondary.lowercased() {
+            loadAtlasAnimation(key: primary, fallbackKey: nil) { [weak self] frames, fps in
+                if let frames = frames, !frames.isEmpty {
+                    completion(frames, fps)
+                } else {
+                    self?.loadAtlasAnimation(key: secondary, fallbackKey: "blastoutmovie1", completion: completion)
+                }
+            }
+        } else {
+            loadAtlasAnimation(key: primary, fallbackKey: "blastoutmovie1", completion: completion)
+        }
+    }
+
+    func loadWingTextures(wingPic: String, completion: @escaping ([SKTexture]?, Double) -> Void) {
+        let trimmed = wingPic.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.lowercased() != "default" else {
+            DispatchQueue.main.async { completion(nil, 12.0) }
+            return
+        }
+
+        loadAtlasAnimation(key: "wing_\(trimmed.lowercased())") { [weak self] frames, fps in
+            if let frames = frames, !frames.isEmpty {
+                completion(frames, fps)
+                return
+            }
+            self?.loadImage(relativePath: "/resource/v1.1/image/equip/wing/\(trimmed)/icon.png") { img in
+                if let img = img {
+                    let tex = SKTexture(image: img)
+                    tex.filteringMode = .linear
+                    DispatchQueue.main.async { completion([tex], 12.0) }
+                } else {
+                    DispatchQueue.main.async { completion(nil, 12.0) }
+                }
+            }
+        }
+    }
+
+    func loadMonsterActionFrames(modelId: String, action: String, completion: @escaping ([SKTexture]?, Double) -> Void) {
+        let livingKey = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ".")
+            .last?
+            .lowercased() ?? ""
+        guard !livingKey.isEmpty else {
+            DispatchQueue.main.async { completion(nil, 24.0) }
+            return
+        }
+
+        let reqAction = action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let actionKey = reqAction.isEmpty ? "stand" : reqAction
+        let primaryKey = monsterActions[livingKey]?[actionKey] ?? "\(livingKey)_\(actionKey)"
+        let fallbackKey: String? = (actionKey != "stand")
+            ? (monsterActions[livingKey]?["stand"] ?? "\(livingKey)_stand")
+            : nil
+
+        loadAtlasAnimation(key: primaryKey, fallbackKey: fallbackKey, completion: completion)
     }
 
     static func parseStyleParts(_ style: String, sex: Bool) -> (sexFolder: String, head: String, glass: String, hair: String, eff: String, cloth: String, face: String, arm: String, wing: String) {

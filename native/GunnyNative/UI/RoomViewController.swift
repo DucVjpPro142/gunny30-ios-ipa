@@ -21,6 +21,11 @@ final class RoomViewController: UIViewController {
         refreshRoomUI()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        GunnySoundManager.shared.playRoomMusic()
+    }
+
     private func buildUI() {
         let safe = view.safeAreaLayoutGuide
 
@@ -233,6 +238,7 @@ final class RoomViewController: UIViewController {
         guard let idx = gr.view?.tag, idx > 0 else { return }
         let gs = GameSession.shared
         guard gs.roomPlayers.values.first(where: { $0.place == idx }) == nil else { return }
+        GunnySoundManager.shared.playButtonClick()
         let currentlyOpen = idx < gs.roomPlacesOpen.count ? gs.roomPlacesOpen[idx] : true
         gs.toggleRoomPlace(place: idx, open: !currentlyOpen)
     }
@@ -240,6 +246,7 @@ final class RoomViewController: UIViewController {
     @objc private func tapSelectMap() {
         let gs = GameSession.shared
         guard let room = gs.currentRoom else { return }
+        GunnySoundManager.shared.playButtonClick()
         let sheet = UIAlertController(title: "🗺 Chọn Bản Đồ Chiến Đấu", message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "🎲 Ngẫu nhiên (0)", style: .default) { _ in
             gs.updateRoomSetup(mapId: 0, roomType: room.type, timeType: room.timeType)
@@ -259,11 +266,13 @@ final class RoomViewController: UIViewController {
 
     @objc private func onTimeChanged() {
         guard let room = GameSession.shared.currentRoom else { return }
+        GunnySoundManager.shared.playButtonClick()
         let tType = timeSeg.selectedSegmentIndex + 1
         GameSession.shared.updateRoomSetup(mapId: room.mapId, roomType: room.type, timeType: tType)
     }
 
     @objc private func tapStartOrCancel() {
+        GunnySoundManager.shared.playButtonClick()
         let gs = GameSession.shared
         if gs.isMatchSearching {
             gs.cancelMatchPickup()
@@ -274,14 +283,17 @@ final class RoomViewController: UIViewController {
     }
 
     @objc private func tapLeaveRoom() {
+        GunnySoundManager.shared.playBackClick()
         GameSession.shared.leaveRoom()
     }
 
     @objc private func tapOpenBag() {
+        GunnySoundManager.shared.playButtonClick()
         present(BagEquipViewController(), animated: true)
     }
 
     @objc private func tapOpenBotTool() {
+        GunnySoundManager.shared.playButtonClick()
         present(HostBotPanelViewController(), animated: true)
     }
 }

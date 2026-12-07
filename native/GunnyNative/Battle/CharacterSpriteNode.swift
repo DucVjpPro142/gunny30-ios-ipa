@@ -11,6 +11,7 @@ enum ChibiAnimState {
 
 final class CharacterSpriteNode: SKNode {
     let livingId: Int
+    private let isPlayer: Bool
 
     private let flipContainer = SKNode()
     private let wingLeftNode = SKSpriteNode()
@@ -20,6 +21,8 @@ final class CharacterSpriteNode: SKNode {
     private let hairNode = SKSpriteNode()
     private let headNode = SKSpriteNode()
     private let armNode = SKSpriteNode()
+    private let monsterSprite = SKSpriteNode()
+    private var monsterFallbackOrb: SKShapeNode?
     private let auraRing = SKShapeNode(circleOfRadius: 34)
     private let frostOverlay = SKShapeNode(rectOf: CGSize(width: 56, height: 68), cornerRadius: 12)
 
@@ -28,6 +31,7 @@ final class CharacterSpriteNode: SKNode {
     private let hpFillNode = SKSpriteNode(color: .systemGreen, size: CGSize(width: 64, height: 5))
     private let nameLabel = SKLabelNode(fontNamed: "AvenirNext-Bold")
     private let turnArrow = SKLabelNode(fontNamed: "AvenirNext-Heavy")
+    private let aimSectorNode = SKShapeNode()
     private let aimGuideRay = SKShapeNode()
 
     private var clothFrames: [SKTexture] = []
@@ -35,12 +39,14 @@ final class CharacterSpriteNode: SKNode {
     private var hairFrames: [SKTexture] = []
     private var headFrames: [SKTexture] = []
     private var armFrames: [SKTexture] = []
+    private var monsterActionFrames: [String: [SKTexture]] = [:]
 
     private var currentAnim: ChibiAnimState = .stand
     private var animTick: Int = 0
 
     init(living: BattleLiving) {
         self.livingId = living.livingId
+        self.isPlayer = living.isPlayer
         super.init()
 
         auraRing.strokeColor = UIColor(red: 1.0, green: 0.82, blue: 0.25, alpha: 0.75)
@@ -119,14 +125,27 @@ final class CharacterSpriteNode: SKNode {
         ])
         turnArrow.run(SKAction.repeatForever(bob))
 
+        aimSectorNode.zPosition = 13
+        aimSectorNode.isHidden = true
+        addChild(aimSectorNode)
+
         aimGuideRay.zPosition = 14
         aimGuideRay.isHidden = true
         addChild(aimGuideRay)
 
         if living.isPlayer {
+            monsterSprite.isHidden = true
             loadChibiLayers(for: living)
         } else {
-            buildMonsterPlaceholder()
+            for layer in [clothNode, faceNode, hairNode, headNode, armNode, wingLeftNode, wingRightNode] {
+                layer.isHidden = true
+            }
+            monsterSprite.anchorPoint = CGPoint(x: 0.5, y: 0.0)
+            monsterSprite.position = CGPoint(x: 0, y: -4)
+            monsterSprite.zPosition = 3
+            monsterSprite.isHidden = true
+            flipContainer.addChild(monsterSprite)
+            loadMonsterAssets(for: living)
         }
         syncState(with: living, isCurrentTurn: false)
     }
@@ -135,13 +154,61 @@ final class CharacterSpriteNode: SKNode {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func buildMonsterPlaceholder() {
-        let orb = SKShapeNode(circleOfRadius: 24)
+    private func loadMonsterAssets(for living: BattleLiving) {
+        let orb = SKShapeNode(circleOfRadius: 20)
         orb.fillColor = UIColor(red: 0.85, green: 0.25, blue: 0.3, alpha: 0.92)
         orb.strokeColor = .yellow
-        orb.lineWidth = 2.5
-        orb.position = CGPoint(x: 0, y: 28)
+        orb.lineWidth = 2.0
+        orb.position = CGPoint(x: 0, y: 24)
         flipContainer.addChild(orb)
+        monsterFallbackOrb = orb
+
+        let modelId = living.modelId.isEmpty ? "living\(max(1, abs(living.playerId)))" : living.modelId
+        let actions = ["stand", "walk", "attack", "die"]
+        for action in actions {
+            AssetManager.shared.loadMonsterActionFrames(modelId: modelId, action: action) { [weak self] frames, _ in
+                guard let self = self, let frames = frames, !frames.isEmpty else { return }
+                self.monsterActionFrames[action] = frames
+                if action == "stand", let first = frames.first {
+                    self.monsterFallbackOrb?.isHidden = true
+                    self.monsterFallbackOrb?.removeFromParent()
+                    self.monsterFallbackOrb = nil
+                    let sz = self.clampedMonsterSize(for: first)
+                    self.monsterSprite.size = sz
+                    self.monsterSprite.isHidden = false
+                    self.hudContainer.position = CGPoint(x: 0, y: max(0, sz.height - 86))
+                }
+                self.applyCurrentFrame()
+            }
+        }
+    }
+
+    private func clampedMonsterSize(for tex: SKTexture) -> CGSize {
+        let raw = tex.size()
+        let rw = max(1.0, raw.width)
+        let rh = max(1.0, raw.height)
+        let aspect = rw / rh
+        var w = rw
+        var h = rh
+        let maxDim = max(w, h)
+        if maxDim > 148.0 {
+            let s = 148.0 / maxDim
+            w *= s
+            h *= s
+        } else if maxDim < 72.0 {
+            let s = 72.0 / maxDim
+            w *= s
+            h *= s
+        }
+        if w > 148.0 {
+            w = 148.0
+            h = max(40.0, w / aspect)
+        }
+        if h > 148.0 {
+            h = 148.0
+            w = max(40.0, h * aspect)
+        }
+        return CGSize(width: w, height: h)
     }
 
     private func loadChibiLayers(for living: BattleLiving) {
@@ -200,25 +267,69 @@ final class CharacterSpriteNode: SKNode {
             self.applyCurrentFrame()
         }
 
-        if !p.wing.isEmpty {
-            AssetManager.shared.loadImage(relativePath: "/resource/v1.1/image/equip/wing/\(p.wing)/icon.png") { [weak self] img in
-                guard let self = self, let cg = img?.cgImage else { return }
-                let tex = SKTexture(cgImage: cg)
-                self.wingLeftNode.texture = tex
-                self.wingRightNode.texture = tex
+        if !p.wing.isEmpty && p.wing != "default" {
+            AssetManager.shared.loadWingTextures(wingPic: p.wing) { [weak self] textures, fps in
+                guard let self = self else { return }
+                self.wingLeftNode.removeAction(forKey: "wingFrames")
+                self.wingLeftNode.removeAction(forKey: "wingFlap")
+                self.wingRightNode.removeAction(forKey: "wingFrames")
+                self.wingRightNode.removeAction(forKey: "wingFlap")
+
+                guard let textures = textures, let first = textures.first else {
+                    self.wingLeftNode.isHidden = true
+                    self.wingRightNode.isHidden = true
+                    return
+                }
+                let raw = first.size()
+                if raw.width > 0 && raw.height > 0 {
+                    let maxDim: CGFloat = 58.0
+                    let scale = maxDim / max(raw.width, raw.height)
+                    let sz = CGSize(width: max(36, raw.width * scale), height: max(40, raw.height * scale))
+                    self.wingLeftNode.size = sz
+                    self.wingRightNode.size = sz
+                }
+                self.wingLeftNode.texture = first
+                self.wingRightNode.texture = first
+                self.wingLeftNode.xScale = 1.0
+                self.wingRightNode.xScale = -1.0
                 self.wingLeftNode.isHidden = false
                 self.wingRightNode.isHidden = false
-                let flapL = SKAction.sequence([
-                    SKAction.rotate(toAngle: 0.28, duration: 0.32),
-                    SKAction.rotate(toAngle: -0.15, duration: 0.32)
-                ])
-                let flapR = SKAction.sequence([
-                    SKAction.rotate(toAngle: -0.28, duration: 0.32),
-                    SKAction.rotate(toAngle: 0.15, duration: 0.32)
-                ])
-                self.wingLeftNode.run(SKAction.repeatForever(flapL))
-                self.wingRightNode.run(SKAction.repeatForever(flapR))
+
+                if textures.count > 1 {
+                    let dur = 1.0 / max(4.0, fps > 0 ? fps : 12.0)
+                    let anim = SKAction.repeatForever(SKAction.animate(with: textures, timePerFrame: dur, resize: false, restore: false))
+                    self.wingLeftNode.run(anim, withKey: "wingFrames")
+                    self.wingRightNode.run(anim, withKey: "wingFrames")
+                }
+
+                let flapL = SKAction.repeatForever(SKAction.sequence([
+                    SKAction.group([
+                        SKAction.rotate(toAngle: 0.26, duration: 0.34, shortestUnitArc: true),
+                        SKAction.scaleX(to: 1.04, duration: 0.34)
+                    ]),
+                    SKAction.group([
+                        SKAction.rotate(toAngle: -0.14, duration: 0.34, shortestUnitArc: true),
+                        SKAction.scaleX(to: 0.86, duration: 0.34)
+                    ])
+                ]))
+                let flapR = SKAction.repeatForever(SKAction.sequence([
+                    SKAction.group([
+                        SKAction.rotate(toAngle: -0.26, duration: 0.34, shortestUnitArc: true),
+                        SKAction.scaleX(to: -1.04, duration: 0.34)
+                    ]),
+                    SKAction.group([
+                        SKAction.rotate(toAngle: 0.14, duration: 0.34, shortestUnitArc: true),
+                        SKAction.scaleX(to: -0.86, duration: 0.34)
+                    ])
+                ]))
+                self.wingLeftNode.run(flapL, withKey: "wingFlap")
+                self.wingRightNode.run(flapR, withKey: "wingFlap")
             }
+        } else {
+            wingLeftNode.isHidden = true
+            wingRightNode.isHidden = true
+            wingLeftNode.removeAllActions()
+            wingRightNode.removeAllActions()
         }
     }
 
@@ -247,16 +358,108 @@ final class CharacterSpriteNode: SKNode {
         }
     }
 
+    func applyTerrainSlope(degrees: CGFloat) {
+        let clamped = max(-22.0, min(22.0, degrees))
+        let targetRad = -clamped * .pi / 180.0
+        flipContainer.removeAction(forKey: "slopeTilt")
+        flipContainer.run(SKAction.rotate(toAngle: targetRad, duration: 0.12, shortestUnitArc: true), withKey: "slopeTilt")
+    }
+
+    func showSpeechBubble(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        childNode(withName: "speechBubble")?.removeFromParent()
+
+        let bubbleRoot = SKNode()
+        bubbleRoot.name = "speechBubble"
+        bubbleRoot.zPosition = 28
+        let hudOffset = hudContainer.position.y
+
+        let label = SKLabelNode(fontNamed: "AvenirNext-DemiBold")
+        label.text = trimmed
+        label.fontSize = 12
+        label.fontColor = UIColor(red: 0.12, green: 0.10, blue: 0.06, alpha: 1.0)
+        label.horizontalAlignmentMode = .center
+        label.verticalAlignmentMode = .center
+        label.numberOfLines = 0
+        label.preferredMaxLayoutWidth = 185
+        label.lineBreakMode = .byWordWrapping
+
+        let textRect = label.frame
+        let boxW = max(68.0, textRect.width + 20.0)
+        let boxH = max(30.0, textRect.height + 14.0)
+
+        let bg = SKShapeNode(rectOf: CGSize(width: boxW, height: boxH), cornerRadius: 10)
+        bg.fillColor = UIColor(red: 1.0, green: 0.99, blue: 0.93, alpha: 0.96)
+        bg.strokeColor = UIColor(red: 0.72, green: 0.52, blue: 0.14, alpha: 0.95)
+        bg.lineWidth = 1.8
+        bubbleRoot.addChild(bg)
+        bubbleRoot.position = CGPoint(x: 0, y: hudOffset + 124.0 + boxH * 0.5)
+
+        let tailPath = CGMutablePath()
+        tailPath.move(to: CGPoint(x: -6, y: -boxH * 0.5 + 1))
+        tailPath.addLine(to: CGPoint(x: 6, y: -boxH * 0.5 + 1))
+        tailPath.addLine(to: CGPoint(x: 0, y: -boxH * 0.5 - 8))
+        tailPath.closeSubpath()
+        let tail = SKShapeNode(path: tailPath)
+        tail.fillColor = bg.fillColor
+        tail.strokeColor = bg.strokeColor
+        tail.lineWidth = 1.4
+        bubbleRoot.addChild(tail)
+
+        label.zPosition = 1
+        bubbleRoot.addChild(label)
+        addChild(bubbleRoot)
+
+        bubbleRoot.setScale(0.65)
+        bubbleRoot.alpha = 0
+        bubbleRoot.run(SKAction.sequence([
+            SKAction.group([
+                SKAction.fadeIn(withDuration: 0.14),
+                SKAction.sequence([
+                    SKAction.scale(to: 1.06, duration: 0.12),
+                    SKAction.scale(to: 1.0, duration: 0.08)
+                ])
+            ]),
+            SKAction.wait(forDuration: 2.85),
+            SKAction.fadeOut(withDuration: 0.35),
+            SKAction.removeFromParent()
+        ]))
+        GunnySoundManager.shared.playBossSpeechTick()
+    }
+
     func updateAimRays(playerAngleDeg: Int, direction: Int, isSelfTurn: Bool, guide: AimGuideSolution?) {
         guard isSelfTurn else {
+            aimSectorNode.isHidden = true
             aimGuideRay.isHidden = true
             return
         }
+        let origin = CGPoint(x: 0, y: 28)
+
+        let wpn = GameSession.shared.equippedWeaponTemplate
+        let minDeg = CGFloat(wpn?.p5 ?? 20)
+        let maxDeg = max(minDeg, CGFloat(wpn?.p6 ?? 65))
+        let minRad = minDeg * .pi / 180.0
+        let maxRad = maxDeg * .pi / 180.0
+        let sectorPath = CGMutablePath()
+        sectorPath.move(to: origin)
+        if direction >= 0 {
+            sectorPath.addArc(center: origin, radius: 74.0, startAngle: minRad, endAngle: maxRad, clockwise: false)
+        } else {
+            sectorPath.addArc(center: origin, radius: 74.0, startAngle: .pi - maxRad, endAngle: .pi - minRad, clockwise: false)
+        }
+        sectorPath.closeSubpath()
+        aimSectorNode.path = sectorPath
+        aimSectorNode.fillColor = UIColor(red: 1.0, green: 0.86, blue: 0.28, alpha: 0.14)
+        aimSectorNode.strokeColor = UIColor(red: 1.0, green: 0.86, blue: 0.28, alpha: 0.35)
+        aimSectorNode.lineWidth = 1.0
+        aimSectorNode.isHidden = false
+
         aimGuideRay.isHidden = false
         let path = CGMutablePath()
         let dirSign: CGFloat = direction >= 0 ? 1.0 : -1.0
         let rad = CGFloat(playerAngleDeg) * .pi / 180.0
-        let origin = CGPoint(x: 0, y: 28)
         let tip = CGPoint(x: origin.x + cos(rad) * 86.0 * dirSign, y: origin.y + sin(rad) * 86.0)
         path.move(to: origin)
         path.addLine(to: tip)
@@ -287,7 +490,8 @@ final class CharacterSpriteNode: SKNode {
     func stepAnimationTick() {
         animTick += 1
         applyCurrentFrame()
-        if currentAnim == .shoot && animTick > 8 {
+        let shootLimit = isPlayer ? 8 : max(8, (monsterActionFrames["attack"]?.count ?? 8))
+        if currentAnim == .shoot && animTick > shootLimit {
             currentAnim = .stand
             animTick = 0
         } else if currentAnim == .hit && animTick > 6 {
@@ -297,6 +501,28 @@ final class CharacterSpriteNode: SKNode {
     }
 
     private func applyCurrentFrame() {
+        if !isPlayer {
+            let actionKey: String
+            switch currentAnim {
+            case .stand, .hit: actionKey = "stand"
+            case .walk: actionKey = "walk"
+            case .shoot: actionKey = "attack"
+            case .dead: actionKey = "die"
+            }
+            let frames = monsterActionFrames[actionKey] ?? monsterActionFrames["stand"] ?? []
+            guard !frames.isEmpty else { return }
+            let idx: Int
+            if currentAnim == .dead || currentAnim == .shoot {
+                idx = min(animTick, frames.count - 1)
+            } else {
+                idx = animTick % frames.count
+            }
+            let tex = frames[idx]
+            monsterSprite.texture = tex
+            monsterSprite.size = clampedMonsterSize(for: tex)
+            return
+        }
+
         let standSeq = [0, 0, 0, 6, 7, 8, 9, 0]
         let walkSeq = [1, 2, 3, 4, 5]
         let shootSeq = [19, 20, 22, 23, 26, 27]

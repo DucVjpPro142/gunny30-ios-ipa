@@ -29,7 +29,8 @@ jobs:
       - name: Compile Pure Swift + SpriteKit ARM64 App (Unsigned for ESign)
         working-directory: native
         run: |
-          xcodebuild \
+          set -o pipefail
+          if ! xcodebuild \
             -project GunnyNative.xcodeproj \
             -scheme GunnyNative \
             -configuration Release \
@@ -41,7 +42,11 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            clean build
+            clean build 2>&1 | tee xcodebuild.log; then
+            echo "### XcodeBuild Errors" >> "$GITHUB_STEP_SUMMARY"
+            grep -E "error:|fatal error:" xcodebuild.log | head -n 60 | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Package Payload into Gunny30_Native.ipa
         working-directory: native
@@ -49,6 +54,12 @@ jobs:
           APP_PATH="build_out/Build/Products/Release-iphoneos/GunnyNative.app"
           test -d "$APP_PATH"
           file "$APP_PATH/GunnyNative"
+          if [ -d "NativeBundleAssets" ] && [ ! -d "$APP_PATH/NativeBundleAssets" ]; then
+            echo "Copying NativeBundleAssets into app bundle..."
+            cp -R NativeBundleAssets "$APP_PATH/NativeBundleAssets"
+          fi
+          test -f "$APP_PATH/NativeBundleAssets/native_atlas.json"
+          ls -lh "$APP_PATH/NativeBundleAssets"
           rm -rf Payload Gunny30_Native.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/

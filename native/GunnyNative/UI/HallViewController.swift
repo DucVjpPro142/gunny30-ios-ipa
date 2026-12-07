@@ -10,6 +10,7 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
     private let roomTable = UITableView(frame: .zero, style: .plain)
     private let chatTextView = UITextView()
     private let chatInput = UITextField()
+    private let audioToggleBtn = GunnyTheme.makeActionButton(title: "🔊 Nhạc: BẬT", bg: GunnyTheme.cardBg, fontSize: 11)
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -18,7 +19,14 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
         bindSession()
         refreshPlayerHUD()
         refreshChatLog()
+        updateAudioToggleTitle()
         GameSession.shared.requestHallRoomList()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        GunnySoundManager.shared.playHallMusic()
+        updateAudioToggleTitle()
     }
 
     private func buildLayout() {
@@ -33,13 +41,23 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
         logoLbl.text = "🏰 QUẢNG TRƯỜNG GUNNY NATIVE"
         logoLbl.font = .systemFont(ofSize: 16, weight: .black)
         logoLbl.textColor = GunnyTheme.gold
+        logoLbl.adjustsFontSizeToFitWidth = true
+        logoLbl.minimumScaleFactor = 0.75
+
+        audioToggleBtn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
+        audioToggleBtn.addTarget(self, action: #selector(tapToggleAudio), for: .touchUpInside)
+        audioToggleBtn.setContentHuggingPriority(.required, for: .horizontal)
+        audioToggleBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         currencyLabel.translatesAutoresizingMaskIntoConstraints = false
         currencyLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
         currencyLabel.textColor = .white
         currencyLabel.textAlignment = .right
+        currencyLabel.adjustsFontSizeToFitWidth = true
+        currencyLabel.minimumScaleFactor = 0.75
 
         topBar.addSubview(logoLbl)
+        topBar.addSubview(audioToggleBtn)
         topBar.addSubview(currencyLabel)
 
         // Left Character Panel
@@ -159,6 +177,9 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
 
             logoLbl.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 14),
             logoLbl.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            audioToggleBtn.leadingAnchor.constraint(greaterThanOrEqualTo: logoLbl.trailingAnchor, constant: 10),
+            audioToggleBtn.trailingAnchor.constraint(equalTo: currencyLabel.leadingAnchor, constant: -10),
+            audioToggleBtn.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             currencyLabel.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -14),
             currencyLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
 
@@ -296,19 +317,36 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
 
     // MARK: - Actions
 
+    private func updateAudioToggleTitle() {
+        let muted = GunnySoundManager.shared.isAllMuted
+        audioToggleBtn.setTitle(muted ? "🔇 Nhạc: TẮT" : "🔊 Nhạc: BẬT", for: .normal)
+    }
+
+    @objc private func tapToggleAudio() {
+        _ = GunnySoundManager.shared.toggleMuteAll()
+        updateAudioToggleTitle()
+        if !GunnySoundManager.shared.isAllMuted {
+            GunnySoundManager.shared.playButtonClick()
+        }
+    }
+
     @objc private func tapCreateMatchRoom() {
+        GunnySoundManager.shared.playButtonClick()
         GameSession.shared.createRoom(name: "Phòng Native iOS", roomType: 0, timeType: 2)
     }
 
     @objc private func tapCreateChallengeRoom() {
+        GunnySoundManager.shared.playButtonClick()
         GameSession.shared.createRoom(name: "Khiêu Chiến Native", roomType: 1, timeType: 2)
     }
 
     @objc private func tapRefreshRooms() {
+        GunnySoundManager.shared.playButtonClick()
         GameSession.shared.requestHallRoomList()
     }
 
     @objc private func tapSendChat() {
+        GunnySoundManager.shared.playButtonClick()
         guard let txt = chatInput.text, !txt.isEmpty else { return }
         GameSession.shared.sendHallOrRoomChat(txt)
         chatInput.text = ""
@@ -316,22 +354,27 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     @objc private func tapOpenBag() {
+        GunnySoundManager.shared.playButtonClick()
         present(BagEquipViewController(), animated: true)
     }
 
     @objc private func tapOpenForge() {
+        GunnySoundManager.shared.playButtonClick()
         present(ForgeViewController(), animated: true)
     }
 
     @objc private func tapOpenMail() {
+        GunnySoundManager.shared.playButtonClick()
         present(MailViewController(), animated: true)
     }
 
     @objc private func tapOpenHostTool() {
+        GunnySoundManager.shared.playButtonClick()
         present(HostBotPanelViewController(), animated: true)
     }
 
     @objc private func tapLogout() {
+        GunnySoundManager.shared.playButtonClick()
         GameSession.shared.logout()
     }
 }

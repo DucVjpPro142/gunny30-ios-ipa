@@ -18,6 +18,8 @@ final class DestructibleTerrainNode: SKNode {
     private var deadWidth: Int = 0
     private var deadHeight: Int = 0
 
+    var onTerrainModified: (() -> Void)?
+
     func loadMap(mapId: Int, completion: @escaping () -> Void) {
         removeAllChildren()
         let meta = AssetManager.shared.maps[mapId]
@@ -79,7 +81,8 @@ final class DestructibleTerrainNode: SKNode {
             forePixels = nil
         }
 
-        group.notify(queue: .main) {
+        group.notify(queue: .main) { [weak self] in
+            self?.onTerrainModified?()
             completion()
         }
     }
@@ -152,6 +155,16 @@ final class DestructibleTerrainNode: SKNode {
         tex.filteringMode = .linear
         foreSprite.texture = tex
         foreSprite.size = CGSize(width: ctx.width, height: ctx.height)
+    }
+
+    func currentForeUIImage() -> UIImage? {
+        if let cg = foreContext?.makeImage() {
+            return UIImage(cgImage: cg)
+        }
+        if let tex = deadSprite.texture {
+            return UIImage(cgImage: tex.cgImage())
+        }
+        return nil
     }
 
     func toScenePoint(_ gunnyPt: CGPoint) -> CGPoint {
@@ -242,6 +255,13 @@ final class DestructibleTerrainNode: SKNode {
             }
             ctx.restoreGState()
             self.refreshForeTexture()
+            if Thread.isMainThread {
+                self.onTerrainModified?()
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onTerrainModified?()
+                }
+            }
         }
 
         if craterId > 0 {

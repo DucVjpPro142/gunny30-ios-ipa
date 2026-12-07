@@ -1,5 +1,4 @@
 import UIKit
-import AVFoundation
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -10,8 +9,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
         application.isIdleTimerDisabled = true
-        try? AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-        try? AVAudioSession.sharedInstance().setActive(true)
+        GunnySoundManager.shared.configureAudioSession()
 
         let win = UIWindow(frame: UIScreen.main.bounds)
         win.backgroundColor = GunnyTheme.bgDeep

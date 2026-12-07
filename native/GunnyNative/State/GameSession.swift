@@ -45,6 +45,9 @@ final class GameSession: GunnySocketDelegate {
     private(set) var currentTurnLivingId: Int = -1
     private(set) var livings: [Int: BattleLiving] = [:]
     private(set) var lastBattleWon: Bool?
+    var lastShotPower: Double = 0
+    private(set) var currentMissionBanner: MissionStageBanner?
+    private(set) var activeSettlement: BattleSettlementState?
 
     // UI Callbacks
     var onRouteChanged: ((AppScreenRoute) -> Void)?
@@ -61,6 +64,14 @@ final class GameSession: GunnySocketDelegate {
     var onBattleLivingUpdated: ((Int) -> Void)?
     var onBattleBombsFired: ((Int, [BombFlight]) -> Void)?
     var onBattleGameOver: ((Bool, Int, Int) -> Void)?
+    var onBattleLivingMoved: ((LivingMoveEvent) -> Void)?
+    var onBattleLivingAttack: ((LivingAttackEvent) -> Void)?
+    var onBattleLivingSay: ((LivingSpeechEvent) -> Void)?
+    var onBattlePowTriggered: ((Int) -> Void)?
+    var onBattleMissionBanner: ((MissionStageBanner) -> Void)?
+    var onBattleSettlement: ((BattleSettlementState) -> Void)?
+    var onBattleCardFlipped: ((FlippedCardItem) -> Void)?
+    var onBattleShowRemainingCards: (([FlippedCardItem]) -> Void)?
 
     private init() {
         socket.delegate = self
@@ -348,11 +359,38 @@ final class GameSession: GunnySocketDelegate {
         socket.send(pkt)
     }
 
-    func sendTakeCard(index: Int = 0) {
+    func sendTakeCard(index: Int = 0, isBossStageCard: Bool = false) {
         var pkt = GSPacketOut(code: 91, clientId: Int32(selfPlayer.id))
-        pkt.writeByte(98) // TAKE_CARD
+        pkt.writeByte(isBossStageCard ? 130 : 98) // BOSS_TAKE_CARD or TAKE_CARD
         pkt.writeByte(index)
         socket.send(pkt)
+    }
+
+    func sendTakeTempItems(slot: Int = -1) {
+        var pkt = GSPacketOut(code: 108, clientId: Int32(selfPlayer.id))
+        pkt.writeInt(Int32(slot))
+        socket.send(pkt)
+    }
+
+    func sendMissionPrepareAndStart() {
+        var prepPkt = GSPacketOut(code: 91, clientId: Int32(selfPlayer.id))
+        prepPkt.writeByte(116) // GAME_MISSION_PREPARE
+        prepPkt.writeBoolean(true)
+        socket.send(prepPkt)
+
+        var startPkt = GSPacketOut(code: 82, clientId: Int32(selfPlayer.id))
+        startPkt.writeBoolean(true)
+        socket.send(startPkt)
+    }
+
+    func advanceOrExitAfterSettlement() {
+        if activeSettlement?.hasNextMissionStage == true {
+            activeSettlement = nil
+            sendMissionPrepareAndStart()
+        } else {
+            activeSettlement = nil
+            returnFromBattleToRoom()
+        }
     }
 
     func updateBattleLiving(_ living: BattleLiving) {
@@ -813,13 +851,8 @@ final class GameSession: GunnySocketDelegate {
                 livings[lid] = l
                 onBattleLivingUpdated?(lid)
             }
-        case 12: // FROST
-            let lid = Int(pkg.extend1)
-            if var l = livings[lid] {
-                l.isFrozen = pkg.readBoolean()
-                livings[lid] = l
-                onBattleLivingUpdated?(lid)
-            }
+        case 12: // SKIPNEXT
+            break
         case 14: // DANDER
             let lid = Int(pkg.extend1)
             if var l = livings[lid] {
@@ -827,37 +860,123 @@ final class GameSession: GunnySocketDelegate {
                 livings[lid] = l
                 onBattleLivingUpdated?(lid)
             }
+        case 15: // STUNT
+            let lid = Int(pkg.extend1)
+            onBattlePowTriggered?(lid)
         case 17, 38: // VANE / WIND
             battleWind = Double(pkg.readInt()) / 10.0
             onBattleTurnChanged?(currentTurnLivingId, battleWind)
-        case 33: // HIDE
+        case 33: // FROST
+            let lid = Int(pkg.extend1)
+            if var l = livings[lid] {
+                l.isFrozen = pkg.readBoolean()
+                livings[lid] = l
+                onBattleLivingUpdated?(lid)
+            }
+        case 35: // HIDE
             let lid = Int(pkg.extend1)
             if var l = livings[lid] {
                 l.isHidden = pkg.readBoolean()
                 livings[lid] = l
                 onBattleLivingUpdated?(lid)
             }
-        case 41: // ADDATTACK / shootCount
+        case 41: // PLAYER_PROPERTY
+            break
+        case 46: // ADDATTACK
             let lid = Int(pkg.extend1)
             if var l = livings[lid] {
-                l.shootCount = max(1, Int(pkg.readByte()))
+                l.shootCount = max(1, Int(pkg.readUInt8()))
                 livings[lid] = l
             }
-        case 55, 56, 72: // LIVING_MOVETO / LIVING_FALLING / LIVING_BOLTMOVE
+        case 55: // LIVING_MOVETO
             let lid = Int(pkg.extend1)
-            let nx = Int(pkg.readInt())
-            let ny = Int(pkg.readInt())
+            let fx = Int(pkg.readInt())
+            let fy = Int(pkg.readInt())
+            let tx = Int(pkg.readInt())
+            let ty = Int(pkg.readInt())
+            let spd = Int(pkg.readInt())
+            let act = pkg.readUTF()
+            _ = pkg.readUTF()
             if var l = livings[lid] {
-                l.pos = CGPoint(x: nx, y: ny)
+                l.pos = CGPoint(x: tx, y: ty)
+                l.direction = tx >= fx ? 1 : -1
                 livings[lid] = l
-                onBattleLivingUpdated?(lid)
             }
+            onBattleLivingMoved?(LivingMoveEvent(
+                livingId: lid,
+                fromPos: CGPoint(x: fx, y: fy),
+                toPos: CGPoint(x: tx, y: ty),
+                speed: spd,
+                action: act,
+                isJumpOrFall: false,
+                isHeavyFall: false
+            ))
+        case 56, 57: // LIVING_FALLING / LIVING_JUMP
+            let lid = Int(pkg.extend1)
+            let tx = Int(pkg.readInt())
+            let ty = Int(pkg.readInt())
+            let spd = Int(pkg.readInt())
+            let act = pkg.readUTF()
+            let fType = Int(pkg.readInt())
+            let fromPt = livings[lid]?.pos ?? CGPoint(x: tx, y: ty)
+            if var l = livings[lid] {
+                l.pos = CGPoint(x: tx, y: ty)
+                livings[lid] = l
+            }
+            onBattleLivingMoved?(LivingMoveEvent(
+                livingId: lid,
+                fromPos: fromPt,
+                toPos: CGPoint(x: tx, y: ty),
+                speed: spd,
+                action: act,
+                isJumpOrFall: true,
+                isHeavyFall: sub == 56 && fType > 0
+            ))
+        case 58, 61: // LIVING_BEAT / LIVING_RANGEATTACKING
+            let attackerId = Int(pkg.extend1)
+            let act = (sub == 58) ? pkg.readUTF() : "attack"
+            let cnt = Int(pkg.readInt())
+            var hits: [LivingHitTarget] = []
+            for _ in 0..<max(0, min(16, cnt)) {
+                let targetId = Int(pkg.readInt())
+                let dmg = Int(pkg.readInt())
+                let remBlood = max(0, Int(pkg.readInt()))
+                let dander = Int(pkg.readInt())
+                let eff = Int(pkg.readInt())
+                if var l = livings[targetId] {
+                    l.blood = remBlood
+                    l.dander = dander
+                    if remBlood == 0 { l.isLiving = false }
+                    livings[targetId] = l
+                }
+                hits.append(LivingHitTarget(
+                    targetId: targetId,
+                    damage: dmg,
+                    remainingBlood: remBlood,
+                    dander: dander,
+                    isCrit: eff == 2
+                ))
+            }
+            onBattleLivingAttack?(LivingAttackEvent(attackerId: attackerId, action: act, hits: hits))
+        case 59: // LIVING_SAY
+            let lid = Int(pkg.extend1)
+            let msg = pkg.readUTF()
+            let sType = Int(pkg.readInt())
+            if !msg.isEmpty {
+                onBattleLivingSay?(LivingSpeechEvent(livingId: lid, message: msg, sayType: sType))
+            }
+        case 63: // PLAY_SOUND
+            let snd = pkg.readUTF()
+            GunnySoundManager.shared.play(id: snd)
+        case 71: // CONTROL_BGM
+            let on = pkg.readBoolean()
+            GunnySoundManager.shared.setBgmActive(on)
         case 64: // ADD_LIVING (NPC/Monster)
-            let lType = Int(pkg.readByte())
+            let lType = Int(pkg.readUInt8())
             let lid = Int(pkg.readInt())
             let name = pkg.readUTF()
-            _ = pkg.readUTF()
-            _ = pkg.readUTF()
+            let modelId = pkg.readUTF()
+            let actionStr = pkg.readUTF()
             let lx = Int(pkg.readInt())
             let ly = Int(pkg.readInt())
             let blood = Int(pkg.readInt())
@@ -868,9 +987,150 @@ final class GameSession: GunnySocketDelegate {
                 livingId: lid, playerId: -lType, name: name, isSelf: false, isPlayer: false,
                 team: team, sex: true, style: ",,,,,,,,", weaponId: 7001, deputyWeaponId: 0,
                 nimbus: 0, pos: CGPoint(x: lx, y: ly), direction: dir < 0 ? -1 : 1,
-                blood: blood, maxBlood: max(1, maxBlood)
+                blood: blood, maxBlood: max(1, maxBlood),
+                livingType: lType, modelId: modelId, actionStr: actionStr
             )
             onBattleLivingUpdated?(lid)
+        case 72: // LIVING_BOLTMOVE
+            let lid = Int(pkg.extend1)
+            let nx = Int(pkg.readInt())
+            let ny = Int(pkg.readInt())
+            if var l = livings[lid] {
+                l.pos = CGPoint(x: nx, y: ny)
+                livings[lid] = l
+                onBattleLivingUpdated?(lid)
+            }
+        case 89: // SHOW_CARDS
+            let cnt = Int(pkg.readInt())
+            var items: [FlippedCardItem] = []
+            for _ in 0..<max(0, min(30, cnt)) {
+                let idx = Int(pkg.readUInt8())
+                let tplId = Int(pkg.readInt())
+                let itemCnt = Int(pkg.readInt())
+                items.append(FlippedCardItem(
+                    index: idx,
+                    actorLivingId: 0,
+                    actorName: "",
+                    isSelf: false,
+                    templateId: tplId,
+                    count: itemCnt,
+                    isAuto: true
+                ))
+            }
+            onBattleShowRemainingCards?(items)
+        case 98: // TAKE_CARD
+            let actorLid = Int(pkg.extend1 != 0 ? pkg.extend1 : pkg.clientId)
+            let isAuto = pkg.readBoolean()
+            let idx = Int(pkg.readUInt8())
+            let tplId = Int(pkg.readInt())
+            let cnt = Int(pkg.readInt())
+            _ = pkg.readBoolean()
+            let actor = livings[actorLid]
+            let isSelf = (actor?.isSelf == true) || (actorLid == selfPlayer.id)
+            if isSelf {
+                sendTakeTempItems(slot: -1)
+            }
+            onBattleCardFlipped?(FlippedCardItem(
+                index: idx,
+                actorLivingId: actorLid,
+                actorName: actor?.name ?? "",
+                isSelf: isSelf,
+                templateId: tplId,
+                count: cnt,
+                isAuto: isAuto
+            ))
+        case 113: // GAME_MISSION_INFO
+            let missionId = Int(pkg.readInt())
+            let name = pkg.readUTF()
+            let success = pkg.readUTF()
+            let failure = pkg.readUTF()
+            _ = pkg.readUTF() // desc
+            let title = pkg.readUTF()
+            let totalMission = Int(pkg.readInt())
+            let sessionId = Int(pkg.readInt())
+            let banner = MissionStageBanner(
+                missionId: missionId,
+                name: name,
+                title: title,
+                successTip: success,
+                failureTip: failure,
+                sessionId: sessionId,
+                totalSession: totalMission
+            )
+            currentMissionBanner = banner
+            onBattleMissionBanner?(banner)
+        case 112: // GAME_MISSION_OVER
+            let bossCardCount = Int(pkg.readInt())
+            let hasNext = pkg.readBoolean()
+            if hasNext {
+                _ = pkg.readUTF()
+                _ = pkg.readBoolean()
+            } else {
+                _ = pkg.readBoolean()
+            }
+            let pCnt = Int(pkg.readInt())
+            var myWin = false
+            var myGainGP = 0
+            var myPBCnt = max(1, bossCardCount)
+            for _ in 0..<max(0, min(16, pCnt)) {
+                let uid = Int(pkg.readInt())
+                _ = pkg.readInt() // grade
+                _ = pkg.readInt() // expGP
+                let gainGP = Int(pkg.readInt())
+                let isWin = pkg.readBoolean()
+                _ = pkg.readInt() // bCnt
+                let pBCnt = Int(pkg.readInt())
+                _ = pkg.readBoolean() // hasFight
+                _ = pkg.readBoolean() // hasVip
+                if uid == selfPlayer.id {
+                    myWin = isWin
+                    myGainGP = gainGP
+                    myPBCnt = pBCnt
+                }
+            }
+            if hasNext && bossCardCount > 0 {
+                let settlement = BattleSettlementState(
+                    didWin: myWin,
+                    gainGP: myGainGP,
+                    gainOffer: 0,
+                    totalCards: 9,
+                    maxPicks: max(1, myPBCnt),
+                    isBossStageCard: true,
+                    hasNextMissionStage: true
+                )
+                activeSettlement = settlement
+                onBattleSettlement?(settlement)
+            } else if hasNext && bossCardCount == 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    self.sendMissionPrepareAndStart()
+                }
+            }
+        case 115: // GAME_ALL_MISSION_OVER
+            let pCnt = Int(pkg.readInt())
+            var myWin = false
+            var myGainGP = 0
+            for _ in 0..<max(0, min(16, pCnt)) {
+                let uid = Int(pkg.readInt())
+                for _ in 0..<12 { _ = pkg.readInt() }
+                let gainGP = Int(pkg.readInt())
+                let isWin = pkg.readBoolean()
+                if uid == selfPlayer.id {
+                    myWin = isWin
+                    myGainGP = gainGP
+                }
+            }
+            lastBattleWon = myWin
+            let settlement = BattleSettlementState(
+                didWin: myWin,
+                gainGP: myGainGP,
+                gainOffer: 0,
+                totalCards: 21,
+                maxPicks: myWin ? 2 : 0,
+                isBossStageCard: false,
+                hasNextMissionStage: false
+            )
+            activeSettlement = settlement
+            onBattleSettlement?(settlement)
         case 100: // GAME_OVER
             parseGameOver(&pkg)
         default:
@@ -881,6 +1141,9 @@ final class GameSession: GunnySocketDelegate {
     private func parseGameCreate(_ pkg: inout GSPacketIn) {
         isMatchSearching = false
         livings.removeAll()
+        lastShotPower = 0
+        currentMissionBanner = nil
+        activeSettlement = nil
         _ = pkg.readInt() // roomType
         _ = pkg.readInt() // gameMode
         let timeType = Int(pkg.readInt())
@@ -1141,6 +1404,7 @@ final class GameSession: GunnySocketDelegate {
         var didWin = false
         var gainGP = 0
         var gainOffer = 0
+        var selfCanTakeOut = 1
         if count > 0 && count <= 16 {
             for _ in 0..<count {
                 let lid = Int(pkg.readInt())
@@ -1151,18 +1415,29 @@ final class GameSession: GunnySocketDelegate {
                 let gGP = Int(pkg.readInt())
                 for _ in 0..<7 { _ = pkg.readInt() }
                 let gOffer = Int(pkg.readInt())
-                _ = pkg.readInt() // canTakeOut
+                let canTakeOut = Int(pkg.readInt())
                 if livings[lid]?.isSelf == true {
                     didWin = win
                     gainGP = gGP
                     gainOffer = gOffer
+                    selfCanTakeOut = canTakeOut
                     selfPlayer.grade = lv
                     selfPlayer.gp = gp
                 }
             }
         }
         lastBattleWon = didWin
-        sendTakeCard(index: Int.random(in: 0...2))
+        let settlement = BattleSettlementState(
+            didWin: didWin,
+            gainGP: gainGP,
+            gainOffer: gainOffer,
+            totalCards: 9,
+            maxPicks: max(1, selfCanTakeOut),
+            isBossStageCard: false,
+            hasNextMissionStage: false
+        )
+        activeSettlement = settlement
+        onBattleSettlement?(settlement)
         onBattleGameOver?(didWin, gainGP, gainOffer)
     }
 }
