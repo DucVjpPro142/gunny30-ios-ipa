@@ -2,6 +2,7 @@ import Foundation
 import CoreGraphics
 
 enum AppScreenRoute: Equatable {
+    case createCharacter
     case launcher
     case hall
     case room
@@ -13,7 +14,9 @@ final class GameSession: GunnySocketDelegate {
 
     let api = NativeAPIClient()
     let socket = GunnySocketClient()
+    let offlineServer = LocalOfflineServer()
 
+    private(set) var isOfflineMode: Bool = true
     var endpoint: ServerEndpointConfig?
     private var pendingAuth: AuthLoginResult?
 
@@ -83,9 +86,212 @@ final class GameSession: GunnySocketDelegate {
 
     private init() {
         socket.delegate = self
+        offlineServer.session = self
+    }
+
+    // MARK: - Offline Mode Lifecycle & Routing
+
+    func bootOfflineMode() {
+        isOfflineMode = true
+        isProcessorReady = false
+        currentRoom = nil
+        roomPlayers.removeAll()
+        livings.removeAll()
+        activeSettlement = nil
+        storeBag.removeAll()
+        isMatchSearching = false
+
+        if OfflineSaveStore.shared.hasCharacter {
+            syncOfflineProfileToSession()
+            refreshOfflineQuests()
+            pvePermission = OfflineSaveStore.shared.save?.pvePermission ?? "11111111111111111111"
+            route = .hall
+        } else {
+            selfPlayer = PlayerProfile()
+            equipBag.removeAll()
+            propBag.removeAll()
+            questEntries.removeAll()
+            liveQuestProgress.removeAll()
+            route = .createCharacter
+        }
+        NotificationCenter.default.post(name: .gunnyOfflineModeChanged, object: isOfflineMode)
+    }
+
+    func createOfflineCharacter(nickName: String, isMale: Bool) {
+        isOfflineMode = true
+        OfflineSaveStore.shared.createStarterCharacter(nickName: nickName, isMale: isMale)
+        syncOfflineProfileToSession()
+        refreshOfflineQuests()
+        pvePermission = OfflineSaveStore.shared.save?.pvePermission ?? "11111111111111111111"
+        route = .hall
+        NotificationCenter.default.post(name: .gunnyOfflineModeChanged, object: isOfflineMode)
+        onToastMessage?("🎉 Chào mừng \(selfPlayer.nickName) gia nhập Gunny 3.0 Offline!")
+    }
+
+    func resetOfflineCharacter() {
+        offlineServer.leaveRoom()
+        OfflineSaveStore.shared.resetCharacter()
+        selfPlayer = PlayerProfile()
+        equipBag.removeAll()
+        propBag.removeAll()
+        storeBag.removeAll()
+        questEntries.removeAll()
+        liveQuestProgress.removeAll()
+        isOfflineMode = true
+        route = .createCharacter
+        NotificationCenter.default.post(name: .gunnyOfflineModeChanged, object: isOfflineMode)
+    }
+
+    func switchToLANMode() {
+        offlineServer.leaveRoom()
+        isOfflineMode = false
+        currentRoom = nil
+        roomPlayers.removeAll()
+        livings.removeAll()
+        storeBag.removeAll()
+        activeSettlement = nil
+        isMatchSearching = false
+        route = .launcher
+        NotificationCenter.default.post(name: .gunnyOfflineModeChanged, object: isOfflineMode)
+    }
+
+    func returnToOfflineMode() {
+        socket.disconnect()
+        bootOfflineMode()
+    }
+
+    func offlineAddBot(atPlace: Int, team: Int, difficulty: OfflineBotDifficulty) {
+        guard isOfflineMode else { return }
+        offlineServer.addBot(atPlace: atPlace, team: team, difficulty: difficulty)
+    }
+
+    func offlineRemoveOrToggleSlot(atPlace: Int, open: Bool) {
+        guard isOfflineMode else { return }
+        offlineServer.removeBotOrTogglePlace(atPlace: atPlace, open: open)
+    }
+
+    func offlineApplyGM(action: String, value: Int) {
+        guard isOfflineMode, OfflineSaveStore.shared.hasCharacter else { return }
+        switch action.lowercased() {
+        case "money":
+            OfflineSaveStore.shared.gmAddCurrency(money: value)
+            onToastMessage?("💎 Đã cộng +\(GunnyTheme.formatNumber(value)) Xu!")
+        case "gold":
+            OfflineSaveStore.shared.gmAddCurrency(gold: value)
+            onToastMessage?("🪙 Đã cộng +\(GunnyTheme.formatNumber(value)) Vàng!")
+        case "gifttoken":
+            OfflineSaveStore.shared.gmAddCurrency(giftToken: value)
+            onToastMessage?("🎁 Đã cộng +\(GunnyTheme.formatNumber(value)) Lễ kim!")
+        case "medal":
+            OfflineSaveStore.shared.gmAddCurrency(medal: value)
+            onToastMessage?("🏅 Đã cộng +\(GunnyTheme.formatNumber(value)) Huân chương!")
+        case "level":
+            OfflineSaveStore.shared.gmAddLevels(value)
+            onToastMessage?("⬆️ Đã tăng +\(value) Cấp Độ!")
+        case "forgepack":
+            OfflineSaveStore.shared.gmGrantStarterForgePack()
+            onToastMessage?("🪨 Đã gửi Bộ Đá Cường Hoá + Bùa vào Kho!")
+        case "item":
+            OfflineSaveStore.shared.gmGrantTemplateItem(templateId: value, count: 1)
+            let name = AssetManager.shared.items[value]?.name ?? "#\(value)"
+            onToastMessage?("🎒 Đã nhận \(name) vào Túi Đồ!")
+        default:
+            break
+        }
+        syncOfflineProfileToSession()
+    }
+
+    func syncOfflineProfileToSession(storeBag newStoreBag: [Int: InventoryItem]? = nil) {
+        selfPlayer = OfflineSaveStore.shared.recomputeStats()
+        equipBag = OfflineSaveStore.shared.save?.equipBag ?? [:]
+        propBag = OfflineSaveStore.shared.save?.propBag ?? [:]
+        if let sb = newStoreBag {
+            storeBag = sb
+        }
+        notifyPlayerUpdated()
+        notifyInventoryUpdated()
+    }
+
+    func refreshOfflineQuests() {
+        questEntries = offlineServer.buildOfflineQuestEntries()
+        liveQuestProgress.removeAll()
+        NotificationCenter.default.post(name: .gunnyQuestsUpdated, object: nil)
+    }
+
+    func applyOfflineRoomState(room: RoomSummary, players: [Int: RoomPlayerSlot], placesOpen: [Bool], navigateToRoom: Bool) {
+        currentRoom = room
+        roomPlayers = players
+        roomPlacesOpen = placesOpen
+        isMatchSearching = false
+        if navigateToRoom {
+            route = .room
+        }
+        onRoomUpdated?()
+    }
+
+    func applyOfflineLeaveRoom() {
+        currentRoom = nil
+        roomPlayers.removeAll()
+        livings.removeAll()
+        isMatchSearching = false
+        activeSettlement = nil
+        route = .hall
+        requestHallRoomList()
+    }
+
+    func applyOfflineReturnToRoom() {
+        livings.removeAll()
+        activeSettlement = nil
+        isMatchSearching = false
+        route = (currentRoom != nil) ? .room : .hall
+        onRoomUpdated?()
+    }
+
+    func applyOfflineBattleStart(mapId: Int, turnTimeSec: Int, livings newLivings: [Int: BattleLiving], wind: Double) {
+        isMatchSearching = false
+        lastShotPower = 0
+        currentMissionBanner = nil
+        activeSettlement = nil
+        battleMapId = mapId
+        battleTurnTimeSec = max(5, turnTimeSec)
+        battleWind = wind
+        currentTurnLivingId = -1
+        livings = newLivings
+        route = .battle
+        onBattleStarted?()
+    }
+
+    func applyOfflineTurn(turnLivingId: Int, wind: Double, livings newLivings: [Int: BattleLiving]) {
+        currentTurnLivingId = turnLivingId
+        battleWind = wind
+        livings = newLivings
+        onBattleTurnChanged?(turnLivingId, wind)
+    }
+
+    func applyOfflineLivingUpdate(_ living: BattleLiving) {
+        livings[living.livingId] = living
+        onBattleLivingUpdated?(living.livingId)
+    }
+
+    func applyOfflineLivings(_ newLivings: [Int: BattleLiving]) {
+        livings = newLivings
+    }
+
+    func applyOfflineBattleOver(didWin: Bool, gainGP: Int, gainOffer: Int, settlement: BattleSettlementState) {
+        lastBattleWon = didWin
+        activeSettlement = settlement
+        onBattleSettlement?(settlement)
+        onBattleGameOver?(didWin, gainGP, gainOffer)
+    }
+
+    func applyOfflineFusionPreview(_ previews: [FusionPreviewItem]) {
+        latestFusionPreview = previews
+        NotificationCenter.default.post(name: .gunnyFusionPreview, object: nil)
     }
 
     func loginWithCredentials(endpoint: ServerEndpointConfig, username: String, password: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        isOfflineMode = false
+        NotificationCenter.default.post(name: .gunnyOfflineModeChanged, object: false)
         self.endpoint = endpoint
         AssetManager.shared.endpoint = endpoint
 
@@ -129,6 +335,10 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func returnFromBattleToRoom() {
+        if isOfflineMode {
+            offlineServer.returnToRoomAfterBattle()
+            return
+        }
         livings.removeAll()
         isMatchSearching = false
         route = (currentRoom != nil) ? .room : .hall
@@ -137,6 +347,11 @@ final class GameSession: GunnySocketDelegate {
     // MARK: - Outgoing Commands
 
     func requestHallRoomList() {
+        if isOfflineMode {
+            hallRooms = [offlineServer.currentRoom]
+            onRoomListUpdated?()
+            return
+        }
         var p1 = GSPacketOut(code: 16, clientId: Int32(selfPlayer.id))
         p1.writeInt(1)
         socket.send(p1)
@@ -145,6 +360,10 @@ final class GameSession: GunnySocketDelegate {
     func sendHallOrRoomChat(_ text: String, teamOnly: Bool = false) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if isOfflineMode {
+            appendChat(ChatMessageItem(sender: selfPlayer.nickName, message: trimmed, isSystem: false, isTeam: teamOnly))
+            return
+        }
         var pkt = GSPacketOut(code: 19, clientId: Int32(selfPlayer.id))
         pkt.writeByte(teamOnly ? 4 : 5)
         pkt.writeBoolean(teamOnly)
@@ -155,6 +374,10 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func createRoom(name: String = "Gunny Native iOS", roomType: Int = 0, timeType: Int = 2, password: String = "") {
+        if isOfflineMode {
+            offlineServer.setupDefaultRoom(for: selfPlayer, name: name, roomType: roomType, timeType: timeType)
+            return
+        }
         let effectiveType = selfPlayer.grade < 5 ? 4 : roomType
         var pkt = GSPacketOut(code: 94, clientId: Int32(selfPlayer.id))
         pkt.writeInt(0) // GAME_ROOM_CREATE
@@ -166,6 +389,10 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func createDungeonRoom(name: String = "Ải Viễn Chinh Native") {
+        if isOfflineMode {
+            onToastMessage?("🌋 Ải Viễn Chinh Boss sẽ mở ở Chặng 3 — Hãy vào ⚔️ Phòng Game để đấu Bot Offline!")
+            return
+        }
         createRoom(name: name, roomType: 4, timeType: 3)
     }
 
@@ -212,6 +439,16 @@ final class GameSession: GunnySocketDelegate {
         password: String = "",
         roomName: String? = nil
     ) {
+        if isOfflineMode {
+            offlineServer.updateRoomSetup(
+                mapId: mapId,
+                roomType: roomType,
+                timeType: timeType,
+                hardLevel: hardLevel,
+                roomName: roomName
+            )
+            return
+        }
         var pkt = GSPacketOut(code: 94, clientId: Int32(selfPlayer.id))
         pkt.writeInt(2) // GAME_ROOM_SETUP_CHANGE
         pkt.writeInt(Int32(mapId))
@@ -234,6 +471,10 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func toggleRoomPlace(place: Int, open: Bool) {
+        if isOfflineMode {
+            offlineServer.removeBotOrTogglePlace(atPlace: place, open: open)
+            return
+        }
         var pkt = GSPacketOut(code: 94, clientId: Int32(selfPlayer.id))
         pkt.writeInt(10) // GAME_ROOM_UPDATE_PLACE
         pkt.writeByte(place)
@@ -244,6 +485,10 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func leaveRoom() {
+        if isOfflineMode {
+            offlineServer.leaveRoom()
+            return
+        }
         var pkt = GSPacketOut(code: 94, clientId: Int32(selfPlayer.id))
         pkt.writeInt(5) // GAME_ROOM_REMOVEPLAYER
         socket.send(pkt)
@@ -255,12 +500,21 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func startOrReadyRoom() {
+        if isOfflineMode {
+            offlineServer.startBattle()
+            return
+        }
         var pkt = GSPacketOut(code: 94, clientId: Int32(selfPlayer.id))
         pkt.writeInt(7) // GAME_START
         socket.send(pkt)
     }
 
     func cancelMatchPickup() {
+        if isOfflineMode {
+            isMatchSearching = false
+            onRoomUpdated?()
+            return
+        }
         var pkt = GSPacketOut(code: 94, clientId: Int32(selfPlayer.id))
         pkt.writeInt(11) // GAME_PICKUP_CANCEL
         socket.send(pkt)
@@ -269,6 +523,10 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func moveGoods(fromBag: Int, fromPlace: Int, toBag: Int, toPlace: Int, count: Int = 1) {
+        if isOfflineMode {
+            offlineServer.handleMoveGoods(fromBag: fromBag, fromPlace: fromPlace, toBag: toBag, toPlace: toPlace, count: count)
+            return
+        }
         var pkt = GSPacketOut(code: 49, clientId: Int32(selfPlayer.id))
         pkt.writeByte(fromBag)
         pkt.writeInt(Int32(fromPlace))
@@ -280,12 +538,20 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func clearStoreBag() {
+        if isOfflineMode {
+            offlineServer.handleClearStoreBag()
+            return
+        }
         storeBag.removeAll()
         let pkt = GSPacketOut(code: 122, clientId: Int32(selfPlayer.id))
         socket.send(pkt)
     }
 
     func buyShopGoods(goodsId: Int, tierType: Int, dress: Bool = false, place: Int = 0, count: Int = 1) {
+        if isOfflineMode {
+            offlineServer.handleBuyShopGoods(goodsId: goodsId, tierType: tierType, dress: dress, place: place, count: count)
+            return
+        }
         let safeCount = max(1, min(99, count))
         var pkt = GSPacketOut(code: 44, clientId: Int32(selfPlayer.id))
         pkt.writeInt(Int32(safeCount))
@@ -301,18 +567,30 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func strengthenEquipment(useConsortiaBonus: Bool = false) {
+        if isOfflineMode {
+            offlineServer.handleStrengthenEquipment()
+            return
+        }
         var pkt = GSPacketOut(code: 59, clientId: Int32(selfPlayer.id))
         pkt.writeBoolean(useConsortiaBonus)
         socket.send(pkt)
     }
 
     func composeEquipment(useConsortiaBonus: Bool = false) {
+        if isOfflineMode {
+            offlineServer.handleComposeEquipment()
+            return
+        }
         var pkt = GSPacketOut(code: 58, clientId: Int32(selfPlayer.id))
         pkt.writeBoolean(useConsortiaBonus)
         socket.send(pkt)
     }
 
     func requestFusionPreview() {
+        if isOfflineMode {
+            offlineServer.handleFusionPreview()
+            return
+        }
         latestFusionPreview.removeAll()
         var pkt = GSPacketOut(code: 78, clientId: Int32(selfPlayer.id))
         pkt.writeByte(0)
@@ -320,13 +598,17 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func executeFusion() {
+        if isOfflineMode {
+            offlineServer.handleExecuteFusion()
+            return
+        }
         var pkt = GSPacketOut(code: 78, clientId: Int32(selfPlayer.id))
         pkt.writeByte(1)
         socket.send(pkt)
     }
 
     func acceptQuests(_ questIds: [Int]) {
-        guard !questIds.isEmpty else { return }
+        guard !isOfflineMode, !questIds.isEmpty else { return }
         var pkt = GSPacketOut(code: 176, clientId: Int32(selfPlayer.id))
         pkt.writeInt(Int32(questIds.count))
         for id in questIds {
@@ -336,6 +618,10 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func claimQuest(questId: Int, selectedRewardItemId: Int = 0) {
+        if isOfflineMode {
+            offlineServer.handleClaimQuest(questId: questId, selectedRewardItemId: selectedRewardItemId)
+            return
+        }
         var pkt = GSPacketOut(code: 179, clientId: Int32(selfPlayer.id))
         pkt.writeInt(Int32(questId))
         pkt.writeInt(Int32(selectedRewardItemId))
@@ -343,6 +629,11 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func refreshQuests(autoAcceptUnlocked: Bool = true, completion: (() -> Void)? = nil) {
+        if isOfflineMode {
+            refreshOfflineQuests()
+            completion?()
+            return
+        }
         guard let ep = endpoint, selfPlayer.id > 0 else {
             completion?()
             return
@@ -422,6 +713,10 @@ final class GameSession: GunnySocketDelegate {
 
     func sendBattleDirection(_ dir: Int) {
         let cleanDir = dir < 0 ? -1 : 1
+        if isOfflineMode {
+            offlineServer.handleDirection(cleanDir)
+            return
+        }
         if var me = selfLiving {
             me.direction = cleanDir
             livings[me.livingId] = me
@@ -434,6 +729,10 @@ final class GameSession: GunnySocketDelegate {
 
     func sendBattleMove(x: Int, y: Int, dir: Int, isMoving: Bool) {
         let cleanDir = dir < 0 ? -1 : 1
+        if isOfflineMode {
+            offlineServer.handleMove(x: x, y: y, dir: cleanDir, isMoving: isMoving)
+            return
+        }
         if var me = selfLiving {
             me.pos = CGPoint(x: x, y: y)
             me.direction = cleanDir
@@ -461,6 +760,10 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func sendBattleFire(x: Int, y: Int, force: Int, angle: Int) {
+        if isOfflineMode {
+            offlineServer.handleFire(x: x, y: y, force: force, angle: angle)
+            return
+        }
         // Send FIRE_TAG first just like Flash LocalPlayer
         var tagPkt = GSPacketOut(code: 91, clientId: Int32(selfPlayer.id))
         tagPkt.writeByte(96) // FIRE_TAG
@@ -478,6 +781,10 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func sendBattleSkipTurn() {
+        if isOfflineMode {
+            offlineServer.handleSkipTurn()
+            return
+        }
         var pkt = GSPacketOut(code: 91, clientId: Int32(selfPlayer.id))
         pkt.writeByte(12) // SKIPNEXT
         pkt.writeByte(1)
@@ -485,6 +792,10 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func sendBattlePowStunt() {
+        if isOfflineMode {
+            offlineServer.handlePow()
+            return
+        }
         var pkt = GSPacketOut(code: 91, clientId: Int32(selfPlayer.id))
         pkt.writeByte(15) // STUNT
         pkt.writeByte(0)
@@ -492,18 +803,30 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func sendBattleAirplane() {
+        if isOfflineMode {
+            offlineServer.handleAirplane()
+            return
+        }
         var pkt = GSPacketOut(code: 91, clientId: Int32(selfPlayer.id))
         pkt.writeByte(40) // AIRPLANE
         socket.send(pkt)
     }
 
     func sendBattleDeputyWeapon() {
+        if isOfflineMode {
+            offlineServer.handleDeputyWeapon()
+            return
+        }
         var pkt = GSPacketOut(code: 91, clientId: Int32(selfPlayer.id))
         pkt.writeByte(84) // USE_DEPUTY_WEAPON
         socket.send(pkt)
     }
 
     func sendBattleCombatProp(templateId: Int) {
+        if isOfflineMode {
+            offlineServer.handleCombatProp(templateId: templateId)
+            return
+        }
         // Buy/use system combat prop directly (bagType = -2, place = -2, templateId)
         var pkt = GSPacketOut(code: 91, clientId: Int32(selfPlayer.id))
         pkt.writeByte(32) // PROP
@@ -514,6 +837,10 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func sendTakeCard(index: Int = 0, isBossStageCard: Bool = false) {
+        if isOfflineMode {
+            offlineServer.handleTakeCard(index: index)
+            return
+        }
         var pkt = GSPacketOut(code: 91, clientId: Int32(selfPlayer.id))
         pkt.writeByte(isBossStageCard ? 130 : 98) // BOSS_TAKE_CARD or TAKE_CARD
         pkt.writeByte(index)
@@ -521,6 +848,9 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func sendTakeTempItems(slot: Int = -1) {
+        if isOfflineMode {
+            return
+        }
         var pkt = GSPacketOut(code: 108, clientId: Int32(selfPlayer.id))
         pkt.writeInt(Int32(slot))
         socket.send(pkt)
@@ -576,7 +906,7 @@ final class GameSession: GunnySocketDelegate {
     }
 
     func socket(_ client: GunnySocketClient, didDisconnectWith error: String?) {
-        if route != .launcher {
+        if !isOfflineMode && route != .launcher {
             onToastMessage?(error ?? "Mất kết nối máy chủ")
             route = .launcher
         }

@@ -1,19 +1,20 @@
 import UIKit
 
-final class HallViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
-    private let bgImageView = UIImageView()
+final class HallViewController: UIViewController {
+    private let stageContainer = FlashStageContainerView()
+    private let cloudFarView = UIImageView()
+    private let cloudNearView = UIImageView()
+
     private let avatarView = ChibiAvatarView()
     private let nameLabel = UILabel()
     private let powerLabel = UILabel()
-    private let statsLabel = UILabel()
-    private let winRateLabel = UILabel()
     private let currencyLabel = UILabel()
+    private let modeBadgeLabel = UILabel()
 
-    private let roomTable = UITableView(frame: .zero, style: .plain)
-    private let chatTextView = UITextView()
-    private let chatInput = UITextField()
-    private let audioToggleBtn = GunnyTheme.makeActionButton(title: "🔊 Nhạc: BẬT", bg: GunnyTheme.cardBg, fontSize: 11)
-    private let questBtn = GunnyTheme.makeActionButton(title: "📜 Nhiệm Vụ", bg: GunnyTheme.woodWarm, fontSize: 12)
+    private let questBadgeLabel = UILabel()
+    private let questGlowView = UIImageView()
+    private let audioButton = UIButton(type: .system)
+    private var arenaArrowView: UILabel?
 
     deinit {
         NotificationCenter.default.removeObserver(self)
@@ -21,20 +22,23 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = GunnyTheme.bgDeep
+        view.backgroundColor = UIColor(red: 0.14, green: 0.42, blue: 0.72, alpha: 1.0)
         buildLayout()
         bindSession()
         refreshPlayerHUD()
         refreshQuestBadge()
-        refreshChatLog()
         updateAudioToggleTitle()
-        GameSession.shared.requestHallRoomList()
+        if !GameSession.shared.isOfflineMode {
+            GameSession.shared.requestHallRoomList()
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         refreshPlayerHUD()
         refreshQuestBadge()
+        startCloudAnimations()
+        startArenaArrowPulse()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -44,318 +48,321 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     private func buildLayout() {
-        let safe = view.safeAreaLayoutGuide
-
-        // Background
-        bgImageView.translatesAutoresizingMaskIntoConstraints = false
-        bgImageView.contentMode = .scaleAspectFill
-        bgImageView.clipsToBounds = true
-        bgImageView.image = AssetManager.shared.bundledUIImage(named: "consortia")
-            ?? AssetManager.shared.bundledUIImage(named: "active")
-        view.addSubview(bgImageView)
-
-        let bgOverlay = UIView()
-        bgOverlay.translatesAutoresizingMaskIntoConstraints = false
-        bgOverlay.backgroundColor = UIColor(red: 0.08, green: 0.04, blue: 0.02, alpha: 0.76)
-        view.addSubview(bgOverlay)
-
-        // Top Bar
-        let topBar = GunnyTheme.makePanel(corner: 14, borderGold: true)
-        view.addSubview(topBar)
-
-        let logoLbl = UILabel()
-        logoLbl.translatesAutoresizingMaskIntoConstraints = false
-        logoLbl.text = "🏰 QUẢNG TRƯỜNG GUNNY 3.0"
-        logoLbl.font = .systemFont(ofSize: 15, weight: .black)
-        logoLbl.textColor = GunnyTheme.gold
-        logoLbl.adjustsFontSizeToFitWidth = true
-        logoLbl.minimumScaleFactor = 0.72
-
-        audioToggleBtn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
-        audioToggleBtn.addTarget(self, action: #selector(tapToggleAudio), for: .touchUpInside)
-        audioToggleBtn.setContentHuggingPriority(.required, for: .horizontal)
-        audioToggleBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        currencyLabel.translatesAutoresizingMaskIntoConstraints = false
-        currencyLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
-        currencyLabel.textColor = .white
-        currencyLabel.textAlignment = .right
-        currencyLabel.adjustsFontSizeToFitWidth = true
-        currencyLabel.minimumScaleFactor = 0.70
-
-        topBar.addSubview(logoLbl)
-        topBar.addSubview(audioToggleBtn)
-        topBar.addSubview(currencyLabel)
-
-        // Left Character Panel (23%)
-        let leftCard = GunnyTheme.makePanel(corner: 16, borderGold: false)
-        view.addSubview(leftCard)
-
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.font = .systemFont(ofSize: 15, weight: .heavy)
-        nameLabel.textColor = .white
-        nameLabel.textAlignment = .center
-        nameLabel.adjustsFontSizeToFitWidth = true
-        nameLabel.minimumScaleFactor = 0.75
-
-        powerLabel.translatesAutoresizingMaskIntoConstraints = false
-        powerLabel.font = .monospacedDigitSystemFont(ofSize: 14, weight: .black)
-        powerLabel.textColor = GunnyTheme.gold
-        powerLabel.textAlignment = .center
-
-        statsLabel.translatesAutoresizingMaskIntoConstraints = false
-        statsLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-        statsLabel.textColor = GunnyTheme.textMuted
-        statsLabel.numberOfLines = 2
-        statsLabel.textAlignment = .center
-
-        winRateLabel.translatesAutoresizingMaskIntoConstraints = false
-        winRateLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .bold)
-        winRateLabel.textColor = GunnyTheme.emerald
-        winRateLabel.textAlignment = .center
-
-        for v in [avatarView, nameLabel, powerLabel, statsLabel, winRateLabel] {
-            leftCard.addSubview(v)
-        }
-
-        // Center Plaza + Room List Panel
-        let centerCard = GunnyTheme.makePanel(corner: 16, borderGold: false)
-        view.addSubview(centerCard)
-
-        let arenaCard = GunnyTheme.makeBuildingCard(
-            title: "⚔️ Đấu Trường",
-            subtitle: "Thi đấu & Đấu Bot",
-            badge: "PvP",
-            imageName: "roomlist",
-            accent: GunnyTheme.amber
-        )
-        arenaCard.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapCreateMatchRoom)))
-
-        let dungeonCard = GunnyTheme.makeBuildingCard(
-            title: "🌋 Ải Viễn Chinh",
-            subtitle: "Phó bản & Săn Boss",
-            badge: "PVE",
-            imageName: "dungeon",
-            accent: GunnyTheme.gold
-        )
-        dungeonCard.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapCreateDungeonRoom)))
-
-        let shopCard = GunnyTheme.makeBuildingCard(
-            title: "🛒 Cửa Hàng",
-            subtitle: "Mua & Thử Đồ",
-            badge: "SHOP",
-            imageName: "auction",
-            accent: GunnyTheme.sky
-        )
-        shopCard.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapOpenShop)))
-
-        let forgeCard = GunnyTheme.makeBuildingCard(
-            title: "⚒ Tiệm Rèn",
-            subtitle: "Cường hoá & Hợp",
-            badge: nil,
-            imageName: "consortia",
-            accent: GunnyTheme.emerald
-        )
-        forgeCard.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapOpenForge)))
-
-        let buildingRow = UIStackView(arrangedSubviews: [arenaCard, dungeonCard, shopCard, forgeCard])
-        buildingRow.translatesAutoresizingMaskIntoConstraints = false
-        buildingRow.axis = .horizontal
-        buildingRow.spacing = 6
-        buildingRow.distribution = .fillEqually
-
-        let createPvPBtn = GunnyTheme.makeActionButton(title: "🥊 Khiêu Chiến PvP", bg: GunnyTheme.crimson, fontSize: 12)
-        createPvPBtn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
-        createPvPBtn.addTarget(self, action: #selector(tapCreateChallengeRoom), for: .touchUpInside)
-
-        let refreshBtn = GunnyTheme.makeActionButton(title: "🔄 Làm mới DS Phòng", bg: GunnyTheme.sky, fontSize: 12)
-        refreshBtn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
-        refreshBtn.addTarget(self, action: #selector(tapRefreshRooms), for: .touchUpInside)
-
-        let roomActionRow = UIStackView(arrangedSubviews: [createPvPBtn, refreshBtn])
-        roomActionRow.translatesAutoresizingMaskIntoConstraints = false
-        roomActionRow.axis = .horizontal
-        roomActionRow.spacing = 6
-        roomActionRow.distribution = .fillEqually
-
-        roomTable.translatesAutoresizingMaskIntoConstraints = false
-        roomTable.backgroundColor = UIColor(red: 0.08, green: 0.04, blue: 0.02, alpha: 0.55)
-        roomTable.layer.cornerRadius = 10
-        roomTable.separatorColor = GunnyTheme.woodBorder.withAlphaComponent(0.35)
-        roomTable.dataSource = self
-        roomTable.delegate = self
-        roomTable.rowHeight = 50
-
-        centerCard.addSubview(buildingRow)
-        centerCard.addSubview(roomActionRow)
-        centerCard.addSubview(roomTable)
-
-        // Right Chat Panel (26%)
-        let rightCard = GunnyTheme.makePanel(corner: 16, borderGold: false)
-        view.addSubview(rightCard)
-
-        chatTextView.translatesAutoresizingMaskIntoConstraints = false
-        chatTextView.backgroundColor = UIColor(red: 0.07, green: 0.04, blue: 0.02, alpha: 0.78)
-        chatTextView.textColor = .white
-        chatTextView.font = .systemFont(ofSize: 12, weight: .regular)
-        chatTextView.isEditable = false
-        chatTextView.layer.cornerRadius = 10
-        chatTextView.layer.borderWidth = 1
-        chatTextView.layer.borderColor = GunnyTheme.woodBorder.withAlphaComponent(0.45).cgColor
-
-        chatInput.translatesAutoresizingMaskIntoConstraints = false
-        chatInput.backgroundColor = UIColor(red: 0.08, green: 0.04, blue: 0.02, alpha: 0.90)
-        chatInput.textColor = .white
-        chatInput.font = .systemFont(ofSize: 12)
-        chatInput.layer.cornerRadius = 8
-        chatInput.layer.borderWidth = 1
-        chatInput.layer.borderColor = GunnyTheme.woodBorder.withAlphaComponent(0.55).cgColor
-        chatInput.attributedPlaceholder = NSAttributedString(
-            string: "Chat sảnh...",
-            attributes: [.foregroundColor: GunnyTheme.textMuted.withAlphaComponent(0.6)]
-        )
-        chatInput.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 8))
-        chatInput.leftViewMode = .always
-
-        let sendBtn = GunnyTheme.makeActionButton(title: "Gửi", bg: GunnyTheme.emerald, fontSize: 12)
-        sendBtn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
-        sendBtn.addTarget(self, action: #selector(tapSendChat), for: .touchUpInside)
-
-        let chatRow = UIStackView(arrangedSubviews: [chatInput, sendBtn])
-        chatRow.translatesAutoresizingMaskIntoConstraints = false
-        chatRow.axis = .horizontal
-        chatRow.spacing = 6
-        sendBtn.setContentHuggingPriority(.required, for: .horizontal)
-
-        rightCard.addSubview(chatTextView)
-        rightCard.addSubview(chatRow)
-
-        // Bottom Feature Dock
-        let shopDockBtn = GunnyTheme.makeActionButton(title: "🛒 Cửa Hàng", bg: GunnyTheme.amber, fontSize: 12)
-        shopDockBtn.addTarget(self, action: #selector(tapOpenShop), for: .touchUpInside)
-
-        let forgeDockBtn = GunnyTheme.makeActionButton(title: "⚒ Tiệm Rèn", bg: UIColor(red: 0.56, green: 0.28, blue: 0.12, alpha: 1.0), fontSize: 12)
-        forgeDockBtn.addTarget(self, action: #selector(tapOpenForge), for: .touchUpInside)
-
-        let bagBtn = GunnyTheme.makeActionButton(title: "🎒 Túi Đồ", bg: UIColor(red: 0.22, green: 0.36, blue: 0.58, alpha: 1.0), fontSize: 12)
-        bagBtn.addTarget(self, action: #selector(tapOpenBag), for: .touchUpInside)
-
-        questBtn.addTarget(self, action: #selector(tapOpenQuests), for: .touchUpInside)
-
-        let mailBtn = GunnyTheme.makeActionButton(title: "✉️ Hòm Thư", bg: UIColor(red: 0.16, green: 0.46, blue: 0.36, alpha: 1.0), fontSize: 12)
-        mailBtn.addTarget(self, action: #selector(tapOpenMail), for: .touchUpInside)
-
-        let botBtn = GunnyTheme.makeActionButton(title: "🤖 Tool & Bot", bg: UIColor(red: 0.45, green: 0.22, blue: 0.56, alpha: 1.0), fontSize: 12)
-        botBtn.isHidden = !(GameSession.shared.endpoint?.isHostAuthorized ?? false)
-        botBtn.addTarget(self, action: #selector(tapOpenHostTool), for: .touchUpInside)
-
-        let outBtn = GunnyTheme.makeActionButton(title: "🚪 Thoát", bg: UIColor(red: 0.28, green: 0.18, blue: 0.14, alpha: 0.95), fontSize: 12)
-        outBtn.addTarget(self, action: #selector(tapLogout), for: .touchUpInside)
-
-        let dockButtons = [shopDockBtn, forgeDockBtn, bagBtn, questBtn, mailBtn, botBtn, outBtn]
-        for btn in dockButtons {
-            btn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
-            btn.titleLabel?.adjustsFontSizeToFitWidth = true
-            btn.titleLabel?.minimumScaleFactor = 0.70
-        }
-
-        let dock = UIStackView(arrangedSubviews: dockButtons)
-        dock.translatesAutoresizingMaskIntoConstraints = false
-        dock.axis = .horizontal
-        dock.spacing = 6
-        dock.distribution = .fillEqually
-        view.addSubview(dock)
-
+        stageContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stageContainer)
         NSLayoutConstraint.activate([
-            bgImageView.topAnchor.constraint(equalTo: view.topAnchor),
-            bgImageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bgImageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bgImageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            bgOverlay.topAnchor.constraint(equalTo: view.topAnchor),
-            bgOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bgOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bgOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 6),
-            topBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 10),
-            topBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -10),
-            topBar.heightAnchor.constraint(equalToConstant: 40),
-
-            logoLbl.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 12),
-            logoLbl.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            audioToggleBtn.leadingAnchor.constraint(greaterThanOrEqualTo: logoLbl.trailingAnchor, constant: 8),
-            audioToggleBtn.trailingAnchor.constraint(equalTo: currencyLabel.leadingAnchor, constant: -10),
-            audioToggleBtn.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            currencyLabel.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -12),
-            currencyLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-
-            dock.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -6),
-            dock.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
-            dock.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
-            dock.heightAnchor.constraint(equalToConstant: 40),
-
-            leftCard.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
-            leftCard.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
-            leftCard.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -8),
-            leftCard.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.23),
-
-            nameLabel.topAnchor.constraint(equalTo: leftCard.topAnchor, constant: 8),
-            nameLabel.leadingAnchor.constraint(equalTo: leftCard.leadingAnchor, constant: 6),
-            nameLabel.trailingAnchor.constraint(equalTo: leftCard.trailingAnchor, constant: -6),
-
-            powerLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
-            powerLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            powerLabel.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
-
-            avatarView.topAnchor.constraint(equalTo: powerLabel.bottomAnchor, constant: 2),
-            avatarView.centerXAnchor.constraint(equalTo: leftCard.centerXAnchor),
-            avatarView.widthAnchor.constraint(equalTo: leftCard.widthAnchor, multiplier: 0.88),
-            avatarView.bottomAnchor.constraint(equalTo: statsLabel.topAnchor, constant: -2),
-
-            statsLabel.bottomAnchor.constraint(equalTo: winRateLabel.topAnchor, constant: -2),
-            statsLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            statsLabel.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
-
-            winRateLabel.bottomAnchor.constraint(equalTo: leftCard.bottomAnchor, constant: -6),
-            winRateLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            winRateLabel.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
-
-            rightCard.topAnchor.constraint(equalTo: leftCard.topAnchor),
-            rightCard.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
-            rightCard.bottomAnchor.constraint(equalTo: leftCard.bottomAnchor),
-            rightCard.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.26),
-
-            centerCard.topAnchor.constraint(equalTo: leftCard.topAnchor),
-            centerCard.leadingAnchor.constraint(equalTo: leftCard.trailingAnchor, constant: 8),
-            centerCard.trailingAnchor.constraint(equalTo: rightCard.leadingAnchor, constant: -8),
-            centerCard.bottomAnchor.constraint(equalTo: leftCard.bottomAnchor),
-
-            buildingRow.topAnchor.constraint(equalTo: centerCard.topAnchor, constant: 8),
-            buildingRow.leadingAnchor.constraint(equalTo: centerCard.leadingAnchor, constant: 8),
-            buildingRow.trailingAnchor.constraint(equalTo: centerCard.trailingAnchor, constant: -8),
-            buildingRow.heightAnchor.constraint(equalToConstant: 84),
-
-            roomActionRow.topAnchor.constraint(equalTo: buildingRow.bottomAnchor, constant: 6),
-            roomActionRow.leadingAnchor.constraint(equalTo: buildingRow.leadingAnchor),
-            roomActionRow.trailingAnchor.constraint(equalTo: buildingRow.trailingAnchor),
-            roomActionRow.heightAnchor.constraint(equalToConstant: 32),
-
-            roomTable.topAnchor.constraint(equalTo: roomActionRow.bottomAnchor, constant: 6),
-            roomTable.leadingAnchor.constraint(equalTo: buildingRow.leadingAnchor),
-            roomTable.trailingAnchor.constraint(equalTo: buildingRow.trailingAnchor),
-            roomTable.bottomAnchor.constraint(equalTo: centerCard.bottomAnchor, constant: -8),
-
-            chatTextView.topAnchor.constraint(equalTo: rightCard.topAnchor, constant: 8),
-            chatTextView.leadingAnchor.constraint(equalTo: rightCard.leadingAnchor, constant: 8),
-            chatTextView.trailingAnchor.constraint(equalTo: rightCard.trailingAnchor, constant: -8),
-            chatTextView.bottomAnchor.constraint(equalTo: chatRow.topAnchor, constant: -6),
-
-            chatRow.leadingAnchor.constraint(equalTo: chatTextView.leadingAnchor),
-            chatRow.trailingAnchor.constraint(equalTo: chatTextView.trailingAnchor),
-            chatRow.bottomAnchor.constraint(equalTo: rightCard.bottomAnchor, constant: -8),
-            chatInput.heightAnchor.constraint(equalToConstant: 34)
+            stageContainer.topAnchor.constraint(equalTo: view.topAnchor),
+            stageContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stageContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stageContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
+
+        let islandImg = AssetManager.shared.swfImage("hall/raw_12.jpg")
+            ?? AssetManager.shared.bundledUIImage(named: "consortia")
+            ?? AssetManager.shared.bundledUIImage(named: "active")
+
+        // Mở rộng bầu trời xanh + biển Gunny tràn 2 mép iPhone
+        stageContainer.backgroundColor = UIColor(red: 0.16, green: 0.50, blue: 0.80, alpha: 1.0)
+        stageContainer.backdropView.image = islandImg
+        stageContainer.backdropTintView.backgroundColor = UIColor(red: 0.10, green: 0.42, blue: 0.72, alpha: 0.32)
+
+        let stage = stageContainer.stageView
+        let bgImgView = UIImageView(frame: CGRect(x: 0, y: 0, width: 1000, height: 600))
+        bgImgView.image = islandImg
+        bgImgView.contentMode = .scaleToFill
+        bgImgView.isUserInteractionEnabled = false
+        stage.addSubview(bgImgView)
+
+        // Lớp mây trôi nhẹ vô tận trên bầu trời
+        cloudFarView.frame = CGRect(x: -120, y: 8, width: 1204, height: 242)
+        cloudFarView.image = AssetManager.shared.swfImage("hall/raw_163.png")
+        cloudFarView.contentMode = .scaleAspectFit
+        cloudFarView.alpha = 0.72
+        cloudFarView.isUserInteractionEnabled = false
+        stage.addSubview(cloudFarView)
+
+        cloudNearView.frame = CGRect(x: 520, y: 26, width: 421, height: 214)
+        cloudNearView.image = AssetManager.shared.swfImage("hall/raw_165.png")
+        cloudNearView.contentMode = .scaleAspectFit
+        cloudNearView.alpha = 0.82
+        cloudNearView.isUserInteractionEnabled = false
+        stage.addSubview(cloudNearView)
+
+        // 8 Hotspot Toà Nhà Đảo Bay chuẩn toạ độ pixel của hall/raw_12.jpg (1000x600)
+        addBuildingHotspot(
+            frame: CGRect(x: 375, y: 120, width: 225, height: 255),
+            title: "⚔️ Phòng Game",
+            accent: GunnyTheme.gold,
+            isPrimaryArena: true,
+            action: #selector(tapCreateMatchRoom)
+        )
+        addBuildingHotspot(
+            frame: CGRect(x: 780, y: 400, width: 210, height: 195),
+            title: "🌋 Ải Viễn Chinh",
+            accent: GunnyTheme.amber,
+            isPrimaryArena: false,
+            action: #selector(tapCreateDungeonRoom)
+        )
+        addBuildingHotspot(
+            frame: CGRect(x: 475, y: 365, width: 220, height: 215),
+            title: "🛒 Cửa Hàng",
+            accent: GunnyTheme.sky,
+            isPrimaryArena: false,
+            action: #selector(tapOpenShop)
+        )
+        addBuildingHotspot(
+            frame: CGRect(x: 565, y: 12, width: 145, height: 140),
+            title: "⚒ Tiệm Rèn",
+            accent: GunnyTheme.emerald,
+            isPrimaryArena: false,
+            action: #selector(tapOpenForge)
+        )
+        addBuildingHotspot(
+            frame: CGRect(x: 630, y: 220, width: 155, height: 165),
+            title: "🏛 Đấu Giá • XH",
+            accent: GunnyTheme.textMuted,
+            isPrimaryArena: false,
+            action: #selector(tapAuctionOrRank)
+        )
+        addBuildingHotspot(
+            frame: CGRect(x: 15, y: 205, width: 185, height: 165),
+            title: "⛩ Bang Hội",
+            accent: GunnyTheme.textMuted,
+            isPrimaryArena: false,
+            action: #selector(tapGuildHall)
+        )
+        addBuildingHotspot(
+            frame: CGRect(x: 185, y: 225, width: 175, height: 175),
+            title: "💒 Lễ Đường",
+            accent: GunnyTheme.textMuted,
+            isPrimaryArena: false,
+            action: #selector(tapChurch)
+        )
+        addBuildingHotspot(
+            frame: CGRect(x: 50, y: 50, width: 160, height: 155),
+            title: "♨️ Suối Nước Nóng",
+            accent: GunnyTheme.textMuted,
+            isPrimaryArena: false,
+            action: #selector(tapHotSpring)
+        )
+
+        // Góc Trái Trên (x: 12, y: 10, w: 255, h: 86): Khung Thẻ Nhân Vật gỗ vàng Gunny
+        let charCard = UIView(frame: CGRect(x: 12, y: 10, width: 255, height: 86))
+        charCard.backgroundColor = UIColor(red: 0.19, green: 0.11, blue: 0.05, alpha: 0.92)
+        charCard.layer.cornerRadius = 12
+        charCard.layer.borderWidth = 1.8
+        charCard.layer.borderColor = GunnyTheme.gold.withAlphaComponent(0.88).cgColor
+        charCard.layer.shadowColor = UIColor.black.cgColor
+        charCard.layer.shadowOpacity = 0.45
+        charCard.layer.shadowRadius = 6
+        charCard.layer.shadowOffset = CGSize(width: 0, height: 3)
+        stage.addSubview(charCard)
+
+        let avFrame = UIView(frame: CGRect(x: 7, y: 7, width: 72, height: 72))
+        avFrame.backgroundColor = UIColor(red: 0.11, green: 0.06, blue: 0.03, alpha: 0.90)
+        avFrame.layer.cornerRadius = 10
+        avFrame.layer.borderWidth = 1.2
+        avFrame.layer.borderColor = GunnyTheme.woodBorder.cgColor
+        avFrame.clipsToBounds = true
+        charCard.addSubview(avFrame)
+
+        avatarView.translatesAutoresizingMaskIntoConstraints = true
+        avatarView.frame = CGRect(x: 2, y: 2, width: 68, height: 68)
+        avFrame.addSubview(avatarView)
+
+        nameLabel.frame = CGRect(x: 86, y: 6, width: 162, height: 20)
+        nameLabel.font = .systemFont(ofSize: 13, weight: .black)
+        nameLabel.textColor = .white
+        nameLabel.adjustsFontSizeToFitWidth = true
+        nameLabel.minimumScaleFactor = 0.70
+        charCard.addSubview(nameLabel)
+
+        powerLabel.frame = CGRect(x: 86, y: 27, width: 162, height: 17)
+        powerLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .heavy)
+        powerLabel.textColor = GunnyTheme.gold
+        powerLabel.adjustsFontSizeToFitWidth = true
+        powerLabel.minimumScaleFactor = 0.72
+        charCard.addSubview(powerLabel)
+
+        currencyLabel.frame = CGRect(x: 86, y: 46, width: 162, height: 34)
+        currencyLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .bold)
+        currencyLabel.textColor = UIColor(white: 0.95, alpha: 1.0)
+        currencyLabel.numberOfLines = 2
+        currencyLabel.adjustsFontSizeToFitWidth = true
+        currencyLabel.minimumScaleFactor = 0.72
+        charCard.addSubview(currencyLabel)
+
+        // Badge trạng thái Offline / LAN gọn ngay dưới thẻ nhân vật
+        modeBadgeLabel.frame = CGRect(x: 12, y: 100, width: 196, height: 22)
+        modeBadgeLabel.font = .systemFont(ofSize: 10.5, weight: .heavy)
+        modeBadgeLabel.textAlignment = .center
+        modeBadgeLabel.layer.cornerRadius = 7
+        modeBadgeLabel.layer.borderWidth = 1
+        modeBadgeLabel.clipsToBounds = true
+        stage.addSubview(modeBadgeLabel)
+
+        // Góc Phải Dưới (x: 560, y: 534, w: 428, h: 56): Hàng nút tròn gốc toolbar
+        let dockBg = UIView(frame: CGRect(x: 560, y: 534, width: 428, height: 56))
+        dockBg.backgroundColor = UIColor(red: 0.14, green: 0.08, blue: 0.04, alpha: 0.84)
+        dockBg.layer.cornerRadius = 16
+        dockBg.layer.borderWidth = 1.4
+        dockBg.layer.borderColor = GunnyTheme.gold.withAlphaComponent(0.68).cgColor
+        stage.addSubview(dockBg)
+
+        let bagBtn = makeToolbarButton(key: "toolbar/asset.toolbar.bagbtnasset.png", fallbackTitle: "🎒", action: #selector(tapOpenBag))
+        let shopBtn = makeToolbarButton(key: "toolbar/asset.toolbar.shopbtnasset.png", fallbackTitle: "🛒", action: #selector(tapOpenShop))
+        let taskBtn = makeToolbarButton(key: "toolbar/asset.toolbar.taskbtnasset.png", fallbackTitle: "📜", action: #selector(tapOpenQuests))
+        let emailBtn = makeToolbarButton(key: "toolbar/asset.toolbar.emailbtnasset.png", fallbackTitle: "✉️", action: #selector(tapOpenMail))
+        let setBtn = makeToolbarButton(key: "toolbar/asset.toolbar.setbtnasset.png", fallbackTitle: "⚙️", action: #selector(tapOpenSettingsOrGM))
+
+        let extraBtnKey = (!GameSession.shared.isOfflineMode && (GameSession.shared.endpoint?.isHostAuthorized ?? false))
+            ? "toolbar/asset.toolbar.imbtnasset.png"
+            : "toolbar/asset.toolbar.turntobtnasset.png"
+        let extraAction = (!GameSession.shared.isOfflineMode && (GameSession.shared.endpoint?.isHostAuthorized ?? false))
+            ? #selector(tapOpenHostTool)
+            : #selector(tapLanOrRoomSwitch)
+        let extraBtn = makeToolbarButton(key: extraBtnKey, fallbackTitle: "🌐", action: extraAction)
+
+        audioButton.frame = CGRect(x: 0, y: 0, width: 48, height: 48)
+        audioButton.backgroundColor = GunnyTheme.cardBg
+        audioButton.setTitleColor(GunnyTheme.gold, for: .normal)
+        audioButton.titleLabel?.font = .systemFont(ofSize: 20, weight: .bold)
+        audioButton.layer.cornerRadius = 24
+        audioButton.layer.borderWidth = 1.4
+        audioButton.layer.borderColor = GunnyTheme.gold.withAlphaComponent(0.65).cgColor
+        audioButton.addTarget(self, action: #selector(tapToggleAudio), for: .touchUpInside)
+
+        let buttons: [UIView] = [bagBtn, shopBtn, taskBtn, emailBtn, setBtn, extraBtn, audioButton]
+        let btnSize: CGFloat = 48
+        let spacing: CGFloat = 10
+        let totalW = CGFloat(buttons.count) * btnSize + CGFloat(buttons.count - 1) * spacing
+        let startX = (dockBg.bounds.width - totalW) * 0.5
+        for (idx, btn) in buttons.enumerated() {
+            btn.frame = CGRect(x: startX + CGFloat(idx) * (btnSize + spacing), y: 4, width: btnSize, height: btnSize)
+            dockBg.addSubview(btn)
+        }
+
+        // Glow strip cho nút Nhiệm Vụ khi có nhiệm vụ nhận thưởng
+        questGlowView.frame = CGRect(x: taskBtn.frame.minX - 6, y: taskBtn.frame.minY - 6, width: 60, height: 60)
+        questGlowView.contentMode = .scaleAspectFit
+        questGlowView.isUserInteractionEnabled = false
+        questGlowView.isHidden = true
+        if let glowFrames = AssetManager.shared.swfFrames("toolbar/asset.toolbar.glowaniaccect_strip.png"), !glowFrames.isEmpty {
+            questGlowView.image = glowFrames.first
+            questGlowView.animationImages = glowFrames
+            questGlowView.animationDuration = 1.1
+        }
+        dockBg.insertSubview(questGlowView, belowSubview: taskBtn)
+
+        questBadgeLabel.frame = CGRect(x: taskBtn.frame.maxX - 16, y: taskBtn.frame.minY - 2, width: 20, height: 20)
+        questBadgeLabel.backgroundColor = GunnyTheme.crimson
+        questBadgeLabel.textColor = GunnyTheme.gold
+        questBadgeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .black)
+        questBadgeLabel.textAlignment = .center
+        questBadgeLabel.layer.cornerRadius = 10
+        questBadgeLabel.layer.borderWidth = 1.2
+        questBadgeLabel.layer.borderColor = GunnyTheme.gold.cgColor
+        questBadgeLabel.clipsToBounds = true
+        questBadgeLabel.isUserInteractionEnabled = false
+        questBadgeLabel.isHidden = true
+        dockBg.addSubview(questBadgeLabel)
+    }
+
+    private func addBuildingHotspot(
+        frame: CGRect,
+        title: String,
+        accent: UIColor,
+        isPrimaryArena: Bool,
+        action: Selector
+    ) {
+        let spot = UIControl(frame: frame)
+        spot.backgroundColor = .clear
+        spot.addTarget(self, action: action, for: .touchUpInside)
+        stageContainer.stageView.addSubview(spot)
+
+        let plateW = min(frame.width - 6, isPrimaryArena ? 168.0 : 148.0)
+        let plateH: CGFloat = isPrimaryArena ? 28 : 24
+        let plate = UILabel(frame: CGRect(
+            x: (frame.width - plateW) * 0.5,
+            y: frame.height - plateH - 4,
+            width: plateW,
+            height: plateH
+        ))
+        plate.text = title
+        plate.font = .systemFont(ofSize: isPrimaryArena ? 13 : 11.5, weight: .black)
+        plate.textColor = isPrimaryArena ? GunnyTheme.gold : .white
+        plate.textAlignment = .center
+        plate.backgroundColor = UIColor(red: 0.16, green: 0.09, blue: 0.04, alpha: 0.88)
+        plate.layer.cornerRadius = 9
+        plate.layer.borderWidth = isPrimaryArena ? 1.8 : 1.2
+        plate.layer.borderColor = accent.withAlphaComponent(0.88).cgColor
+        plate.clipsToBounds = true
+        plate.isUserInteractionEnabled = false
+        spot.addSubview(plate)
+
+        if isPrimaryArena {
+            let arrow = UILabel(frame: CGRect(x: (frame.width - 34) * 0.5, y: 12, width: 34, height: 28))
+            arrow.text = "▼"
+            arrow.font = .systemFont(ofSize: 24, weight: .black)
+            arrow.textColor = GunnyTheme.gold
+            arrow.textAlignment = .center
+            arrow.layer.shadowColor = UIColor.black.cgColor
+            arrow.layer.shadowOpacity = 0.95
+            arrow.layer.shadowRadius = 4
+            arrow.layer.shadowOffset = CGSize(width: 0, height: 2)
+            arrow.isUserInteractionEnabled = false
+            spot.addSubview(arrow)
+            arenaArrowView = arrow
+        }
+    }
+
+    private func makeToolbarButton(key: String, fallbackTitle: String, action: Selector) -> UIButton {
+        let hasImg = AssetManager.shared.swfImage(key) != nil
+        let btn = FlashSpriteButton(normalKey: key, title: hasImg ? nil : fallbackTitle)
+        if !hasImg {
+            btn.backgroundColor = GunnyTheme.cardBg
+            btn.layer.cornerRadius = 24
+            btn.layer.borderWidth = 1.4
+            btn.layer.borderColor = GunnyTheme.gold.withAlphaComponent(0.65).cgColor
+        }
+        btn.addTarget(self, action: action, for: .touchUpInside)
+        return btn
+    }
+
+    private func startCloudAnimations() {
+        cloudFarView.layer.removeAllAnimations()
+        cloudNearView.layer.removeAllAnimations()
+
+        cloudFarView.frame.origin.x = -260
+        UIView.animate(
+            withDuration: 42.0,
+            delay: 0,
+            options: [.repeat, .curveLinear, .allowUserInteraction]
+        ) {
+            self.cloudFarView.frame.origin.x = 120
+        }
+
+        cloudNearView.frame.origin.x = 1020
+        UIView.animate(
+            withDuration: 28.0,
+            delay: 0,
+            options: [.repeat, .curveLinear, .allowUserInteraction]
+        ) {
+            self.cloudNearView.frame.origin.x = -450
+        }
+    }
+
+    private func startArenaArrowPulse() {
+        guard let arrow = arenaArrowView else { return }
+        arrow.layer.removeAllAnimations()
+        arrow.transform = .identity
+        UIView.animate(
+            withDuration: 0.65,
+            delay: 0,
+            options: [.repeat, .autoreverse, .curveEaseInOut, .allowUserInteraction]
+        ) {
+            arrow.transform = CGAffineTransform(translationX: 0, y: 10).scaledBy(x: 1.12, y: 1.12)
+        }
     }
 
     private func bindSession() {
@@ -363,16 +370,11 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
         gs.onPlayerUpdated = { [weak self] in
             self?.refreshPlayerHUD()
         }
-        gs.onRoomListUpdated = { [weak self] in
-            self?.roomTable.reloadData()
-        }
-        gs.onChatUpdated = { [weak self] in
-            self?.refreshChatLog()
-        }
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handlePlayerNotification), name: .gunnyPlayerUpdated, object: nil)
         nc.addObserver(self, selector: #selector(handleQuestNotification), name: .gunnyQuestsUpdated, object: nil)
+        nc.addObserver(self, selector: #selector(handleOfflineModeNotification), name: .gunnyOfflineModeChanged, object: nil)
     }
 
     @objc private func handlePlayerNotification() {
@@ -387,99 +389,53 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
         }
     }
 
+    @objc private func handleOfflineModeNotification() {
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshPlayerHUD()
+        }
+    }
+
     private func refreshPlayerHUD() {
-        let p = GameSession.shared.selfPlayer
+        let gs = GameSession.shared
+        let p = gs.selfPlayer
         nameLabel.text = "\(p.nickName) • Lv.\(p.grade)"
-        powerLabel.text = "⚡️ Lực chiến: \(GunnyTheme.formatNumber(p.fightPower))"
-        statsLabel.text = "Công \(p.attack) • Thủ \(p.defence)\nNhanh \(p.agility) • May \(p.luck)"
-        let winPct = p.totalCount > 0 ? Int((Double(p.winCount) / Double(p.totalCount)) * 100.0) : 0
-        winRateLabel.text = "🏆 Thắng: \(p.winCount)/\(p.totalCount) (\(winPct)%)"
-        currencyLabel.text = "💎 Xu: \(GunnyTheme.formatNumber(p.money))   🪙 Vàng: \(GunnyTheme.formatNumber(p.gold))   🎁 Lễ kim: \(GunnyTheme.formatNumber(p.giftToken))   🏅 Huân chương: \(GunnyTheme.formatNumber(p.medal))"
+        powerLabel.text = "⚡️ LC: \(GunnyTheme.formatNumber(p.fightPower))"
+        currencyLabel.text = "💎 \(GunnyTheme.formatNumber(p.money))  🪙 \(GunnyTheme.formatNumber(p.gold))\n🎁 Lễ kim: \(GunnyTheme.formatNumber(p.giftToken))"
         avatarView.configure(with: p)
+
+        if gs.isOfflineMode {
+            modeBadgeLabel.text = "📱 OFFLINE iOS • 4 Bậc Bot"
+            modeBadgeLabel.backgroundColor = UIColor(red: 0.12, green: 0.42, blue: 0.24, alpha: 0.90)
+            modeBadgeLabel.textColor = UIColor(red: 0.72, green: 1.0, blue: 0.78, alpha: 1.0)
+            modeBadgeLabel.layer.borderColor = GunnyTheme.emerald.cgColor
+        } else {
+            modeBadgeLabel.text = "🌐 LAN SERVER • Kênh Chung"
+            modeBadgeLabel.backgroundColor = UIColor(red: 0.12, green: 0.28, blue: 0.50, alpha: 0.90)
+            modeBadgeLabel.textColor = GunnyTheme.sky
+            modeBadgeLabel.layer.borderColor = GunnyTheme.sky.cgColor
+        }
     }
 
     private func refreshQuestBadge() {
         let cnt = GameSession.shared.claimableQuestCount
         if cnt > 0 {
-            questBtn.setTitle("📜 Nhiệm Vụ (\(cnt))", for: .normal)
-            questBtn.backgroundColor = GunnyTheme.crimson
-            questBtn.setTitleColor(GunnyTheme.gold, for: .normal)
-            questBtn.layer.borderColor = GunnyTheme.gold.cgColor
+            questBadgeLabel.text = cnt > 99 ? "99+" : "\(cnt)"
+            questBadgeLabel.isHidden = false
+            questGlowView.isHidden = false
+            questGlowView.startAnimating()
         } else {
-            questBtn.setTitle("📜 Nhiệm Vụ", for: .normal)
-            questBtn.backgroundColor = GunnyTheme.woodWarm
-            questBtn.setTitleColor(.white, for: .normal)
-            questBtn.layer.borderColor = UIColor(red: 1.0, green: 0.88, blue: 0.62, alpha: 0.34).cgColor
+            questBadgeLabel.isHidden = true
+            questGlowView.stopAnimating()
+            questGlowView.isHidden = true
         }
     }
-
-    private func refreshChatLog() {
-        let lines = GameSession.shared.chatMessages.map { item -> String in
-            item.isSystem ? "📢 \(item.message)" : "[\(item.sender)]: \(item.message)"
-        }
-        chatTextView.text = lines.isEmpty ? "Chào mừng đến Gunny 3.0 Native iOS (60/120 FPS)!" : lines.joined(separator: "\n")
-        if chatTextView.text.count > 4 {
-            let bottom = NSRange(location: max(0, chatTextView.text.count - 1), length: 1)
-            chatTextView.scrollRangeToVisible(bottom)
-        }
-    }
-
-    // MARK: - TableView
-
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        max(1, GameSession.shared.hallRooms.count)
-    }
-
-    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "RoomCell") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "RoomCell")
-        cell.backgroundColor = .clear
-        cell.textLabel?.font = .systemFont(ofSize: 13, weight: .bold)
-        cell.detailTextLabel?.font = .systemFont(ofSize: 11, weight: .semibold)
-
-        let rooms = GameSession.shared.hallRooms
-        if rooms.isEmpty {
-            cell.textLabel?.textColor = GunnyTheme.textMuted
-            cell.textLabel?.text = "Chưa có phòng đang mở — chạm [⚔️ Đấu Trường] hoặc [🌋 Ải Viễn Chinh]!"
-            cell.detailTextLabel?.text = nil
-            cell.selectionStyle = .none
-            return cell
-        }
-
-        let r = rooms[indexPath.row]
-        let statusTxt = r.isPlaying ? "🔥 Đang bắn" : "🟢 Đang chờ"
-        cell.textLabel?.textColor = .white
-        cell.textLabel?.text = "#\(r.id) \(r.name) (\(r.totalPlayer)/\(max(2, r.placeCount)))"
-
-        if r.type == 4 {
-            let pveName = AssetManager.shared.pveDungeons.first(where: { $0.id == r.mapId })?.name
-                ?? (r.mapId > 0 && r.mapId != 10000 ? "Ải #\(r.mapId)" : "Chưa chọn ải")
-            let hardNames = ["Dễ", "Thường", "Khó", "Anh Hùng"]
-            let hardName = (r.hardLevel >= 0 && r.hardLevel < hardNames.count) ? hardNames[r.hardLevel] : "Dễ"
-            cell.detailTextLabel?.textColor = GunnyTheme.gold
-            cell.detailTextLabel?.text = "🌋 PVE • \(pveName) (\(hardName)) • \(statusTxt)"
-        } else {
-            let modeTxt = r.type == 1 ? "Khiêu chiến" : "Thi đấu"
-            let mapName = AssetManager.shared.maps[r.mapId]?.name ?? "Ngẫu nhiên"
-            cell.detailTextLabel?.textColor = GunnyTheme.sky
-            cell.detailTextLabel?.text = "⚔️ \(modeTxt) • Bản đồ: \(mapName) • \(statusTxt)"
-        }
-        cell.selectionStyle = .default
-        return cell
-    }
-
-    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        let rooms = GameSession.shared.hallRooms
-        guard indexPath.row < rooms.count else { return }
-        GameSession.shared.joinRoom(roomId: rooms[indexPath.row].id)
-    }
-
-    // MARK: - Actions
 
     private func updateAudioToggleTitle() {
         let muted = GunnySoundManager.shared.isAllMuted
-        audioToggleBtn.setTitle(muted ? "🔇 Nhạc: TẮT" : "🔊 Nhạc: BẬT", for: .normal)
+        audioButton.setTitle(muted ? "🔇" : "🔊", for: .normal)
     }
+
+    // MARK: - Actions
 
     @objc private func tapToggleAudio() {
         _ = GunnySoundManager.shared.toggleMuteAll()
@@ -491,30 +447,37 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
 
     @objc private func tapCreateMatchRoom() {
         GunnySoundManager.shared.playButtonClick()
-        GameSession.shared.createRoom(name: "Phòng Native iOS", roomType: 0, timeType: 2)
+        let roomName = GameSession.shared.isOfflineMode ? "Đấu Trường Bot Offline" : "Phòng Native iOS"
+        GameSession.shared.createRoom(name: roomName, roomType: 0, timeType: 2)
     }
 
     @objc private func tapCreateDungeonRoom() {
         GunnySoundManager.shared.playButtonClick()
+        if GameSession.shared.isOfflineMode {
+            GameSession.shared.onToastMessage?("🌋 Ải Viễn Chinh Boss sẽ mở ở Chặng 3 — Hãy vào ⚔️ Phòng Game để đấu Bot Offline!")
+            return
+        }
         GameSession.shared.createDungeonRoom(name: "Ải Viễn Chinh")
     }
 
-    @objc private func tapCreateChallengeRoom() {
+    @objc private func tapAuctionOrRank() {
         GunnySoundManager.shared.playButtonClick()
-        GameSession.shared.createRoom(name: "Khiêu Chiến Native", roomType: 1, timeType: 2)
+        GameSession.shared.onToastMessage?("🏛 Đấu Giá & Xếp Hạng đang lộ trình Chặng 2–3.")
     }
 
-    @objc private func tapRefreshRooms() {
+    @objc private func tapGuildHall() {
         GunnySoundManager.shared.playButtonClick()
-        GameSession.shared.requestHallRoomList()
+        GameSession.shared.onToastMessage?("⛩ Bang Hội sẽ mở ở Chặng 3.")
     }
 
-    @objc private func tapSendChat() {
+    @objc private func tapChurch() {
         GunnySoundManager.shared.playButtonClick()
-        guard let txt = chatInput.text, !txt.isEmpty else { return }
-        GameSession.shared.sendHallOrRoomChat(txt)
-        chatInput.text = ""
-        chatInput.resignFirstResponder()
+        GameSession.shared.onToastMessage?("💒 Lễ Đường tham quan sẽ mở ở Chặng 3.")
+    }
+
+    @objc private func tapHotSpring() {
+        GunnySoundManager.shared.playButtonClick()
+        GameSession.shared.onToastMessage?("♨️ Suối Nước Nóng thư giãn sẽ mở ở Chặng 3.")
     }
 
     @objc private func tapOpenShop() {
@@ -548,13 +511,24 @@ final class HallViewController: UIViewController, UITableViewDataSource, UITable
         present(MailViewController(), animated: true)
     }
 
+    @objc private func tapOpenSettingsOrGM() {
+        GunnySoundManager.shared.playButtonClick()
+        let vc = OfflineSettingsGMViewController()
+        vc.modalPresentationStyle = .overFullScreen
+        present(vc, animated: true)
+    }
+
     @objc private func tapOpenHostTool() {
         GunnySoundManager.shared.playButtonClick()
         present(HostBotPanelViewController(), animated: true)
     }
 
-    @objc private func tapLogout() {
+    @objc private func tapLanOrRoomSwitch() {
         GunnySoundManager.shared.playButtonClick()
-        GameSession.shared.logout()
+        if GameSession.shared.isOfflineMode {
+            GameSession.shared.switchToLANMode()
+        } else {
+            GameSession.shared.logout()
+        }
     }
 }

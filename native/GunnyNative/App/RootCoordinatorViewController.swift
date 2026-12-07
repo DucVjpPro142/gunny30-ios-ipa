@@ -30,7 +30,10 @@ final class RootCoordinatorViewController: UIViewController {
             self?.showToast(msg)
         }
 
-        switchToRoute(GameSession.shared.route)
+        GameSession.shared.bootOfflineMode()
+        if activeChild == nil {
+            switchToRoute(GameSession.shared.route)
+        }
     }
 
     private func setupToastBanner() {
@@ -70,6 +73,7 @@ final class RootCoordinatorViewController: UIViewController {
 
         let nextVC: UIViewController
         switch route {
+        case .createCharacter: nextVC = CharacterCreationViewController()
         case .launcher: nextVC = LauncherViewController()
         case .hall: nextVC = HallViewController()
         case .room: nextVC = RoomViewController()

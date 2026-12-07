@@ -12,6 +12,7 @@ final class BattleScene: SKScene {
 
     var localGunAngle: Int = 35
     var aimGuide: AimGuideSolution?
+    var isManualPanActive: Bool = false
 
     var onViewportChanged: ((CGRect, CGSize) -> Void)?
     var onLocalEnergyChanged: ((Double, Double) -> Void)?
@@ -327,8 +328,13 @@ final class BattleScene: SKScene {
                 ]))
             }
 
-            if isPrimaryCameraTarget {
-                self.worldCam.position = self.clampCameraTarget(node.position)
+            if isPrimaryCameraTarget && !self.isManualPanActive {
+                let target = self.clampCameraTarget(node.position)
+                let cur = self.worldCam.position
+                self.worldCam.position = CGPoint(
+                    x: cur.x + (target.x - cur.x) * 0.42,
+                    y: cur.y + (target.y - cur.y) * 0.42
+                )
             }
         }
 
@@ -410,9 +416,7 @@ final class BattleScene: SKScene {
                         GunnySoundManager.shared.playDeath()
                     }
                     upsertLiving(lv, activeTurnId: GameSession.shared.currentTurnLivingId)
-                    if let pos = livingNodes[lid]?.position {
-                        spawnFloatingNumber(text: isCrit ? "💥 BẠO -\(dmg)" : "-\(dmg)", color: isCrit ? .systemYellow : .systemRed, at: pos)
-                    }
+                    livingNodes[lid]?.showFloatingDamage(amount: dmg, isCrit: isCrit, isHeal: false)
                 }
             case 6: // TRANSLATE (Airplane teleport)
                 for (lid, existingLv) in GameSession.shared.livings where lid == GameSession.shared.currentTurnLivingId {
@@ -434,9 +438,7 @@ final class BattleScene: SKScene {
                     lv.blood = max(0, act.p2)
                     GameSession.shared.updateBattleLiving(lv)
                     upsertLiving(lv, activeTurnId: GameSession.shared.currentTurnLivingId)
-                    if let pos = livingNodes[act.p1]?.position {
-                        spawnFloatingNumber(text: "+\(act.p3)", color: .systemGreen, at: pos)
-                    }
+                    livingNodes[act.p1]?.showFloatingDamage(amount: act.p3, isCrit: false, isHeal: true)
                 }
             default:
                 break
@@ -459,10 +461,13 @@ final class BattleScene: SKScene {
             run(SKAction.sequence([
                 SKAction.wait(forDuration: 0.45),
                 SKAction.run { [weak self] in
-                    self?.isFollowingProjectile = false
-                    let activeId = GameSession.shared.currentTurnLivingId
-                    if let active = GameSession.shared.livings[activeId] {
-                        self?.focusCamera(onGunnyPoint: active.pos)
+                    guard let self = self else { return }
+                    self.isFollowingProjectile = false
+                    if !self.isManualPanActive {
+                        let activeId = GameSession.shared.currentTurnLivingId
+                        if let active = GameSession.shared.livings[activeId] {
+                            self.focusCamera(onGunnyPoint: active.pos)
+                        }
                     }
                 }
             ]))
@@ -519,10 +524,7 @@ final class BattleScene: SKScene {
                 GameSession.shared.updateBattleLiving(target)
                 upsertLiving(target, activeTurnId: GameSession.shared.currentTurnLivingId)
             }
-            if let pos = livingNodes[hit.targetId]?.position {
-                let text = hit.isCrit ? "💥 BẠO -\(hit.damage)" : "-\(hit.damage)"
-                spawnFloatingNumber(text: text, color: hit.isCrit ? .systemYellow : .systemRed, at: pos)
-            }
+            livingNodes[hit.targetId]?.showFloatingDamage(amount: hit.damage, isCrit: hit.isCrit, isHeal: false)
         }
     }
 
@@ -598,28 +600,6 @@ final class BattleScene: SKScene {
             SKAction.group([
                 SKAction.scale(to: 2.6, duration: 0.26),
                 SKAction.fadeOut(withDuration: 0.26)
-            ]),
-            SKAction.removeFromParent()
-        ]))
-    }
-
-    private func spawnFloatingNumber(text: String, color: UIColor, at pos: CGPoint) {
-        let lbl = SKLabelNode(fontNamed: "AvenirNext-Heavy")
-        lbl.text = text
-        lbl.fontSize = 21
-        lbl.fontColor = color
-        lbl.position = CGPoint(x: pos.x, y: pos.y + 72)
-        lbl.zPosition = 30
-        lbl.setScale(0.45)
-        addChild(lbl)
-        lbl.run(SKAction.sequence([
-            SKAction.group([
-                SKAction.sequence([
-                    SKAction.scale(to: 1.24, duration: 0.12),
-                    SKAction.scale(to: 1.0, duration: 0.10)
-                ]),
-                SKAction.moveBy(x: 0, y: 56, duration: 0.88),
-                SKAction.sequence([SKAction.wait(forDuration: 0.48), SKAction.fadeOut(withDuration: 0.40)])
             ]),
             SKAction.removeFromParent()
         ]))

@@ -32,7 +32,9 @@ final class CharacterSpriteNode: SKNode {
     private let nameLabel = SKLabelNode(fontNamed: "AvenirNext-Bold")
     private let turnArrow = SKLabelNode(fontNamed: "AvenirNext-Heavy")
     private let aimSectorNode = SKShapeNode()
+    private let aimTicksNode = SKShapeNode()
     private let aimGuideRay = SKShapeNode()
+    private let aimGuideOverlayRay = SKShapeNode()
 
     private var clothFrames: [SKTexture] = []
     private var faceFrames: [SKTexture] = []
@@ -129,9 +131,17 @@ final class CharacterSpriteNode: SKNode {
         aimSectorNode.isHidden = true
         addChild(aimSectorNode)
 
+        aimTicksNode.zPosition = 13.5
+        aimTicksNode.isHidden = true
+        addChild(aimTicksNode)
+
         aimGuideRay.zPosition = 14
         aimGuideRay.isHidden = true
         addChild(aimGuideRay)
+
+        aimGuideOverlayRay.zPosition = 14.5
+        aimGuideOverlayRay.isHidden = true
+        addChild(aimGuideOverlayRay)
 
         if living.isPlayer {
             monsterSprite.isHidden = true
@@ -432,7 +442,9 @@ final class CharacterSpriteNode: SKNode {
     func updateAimRays(playerAngleDeg: Int, direction: Int, isSelfTurn: Bool, guide: AimGuideSolution?) {
         guard isSelfTurn else {
             aimSectorNode.isHidden = true
+            aimTicksNode.isHidden = true
             aimGuideRay.isHidden = true
+            aimGuideOverlayRay.isHidden = true
             return
         }
         let origin = CGPoint(x: 0, y: 28)
@@ -442,41 +454,168 @@ final class CharacterSpriteNode: SKNode {
         let maxDeg = max(minDeg, CGFloat(wpn?.p6 ?? 65))
         let minRad = minDeg * .pi / 180.0
         let maxRad = maxDeg * .pi / 180.0
+        let sectorRadius: CGFloat = 82.0
+
         let sectorPath = CGMutablePath()
         sectorPath.move(to: origin)
         if direction >= 0 {
-            sectorPath.addArc(center: origin, radius: 74.0, startAngle: minRad, endAngle: maxRad, clockwise: false)
+            sectorPath.addArc(center: origin, radius: sectorRadius, startAngle: minRad, endAngle: maxRad, clockwise: false)
         } else {
-            sectorPath.addArc(center: origin, radius: 74.0, startAngle: .pi - maxRad, endAngle: .pi - minRad, clockwise: false)
+            sectorPath.addArc(center: origin, radius: sectorRadius, startAngle: .pi - maxRad, endAngle: .pi - minRad, clockwise: false)
         }
         sectorPath.closeSubpath()
         aimSectorNode.path = sectorPath
-        aimSectorNode.fillColor = UIColor(red: 1.0, green: 0.86, blue: 0.28, alpha: 0.14)
-        aimSectorNode.strokeColor = UIColor(red: 1.0, green: 0.86, blue: 0.28, alpha: 0.35)
-        aimSectorNode.lineWidth = 1.0
+        aimSectorNode.fillColor = UIColor(red: 1.0, green: 0.78, blue: 0.22, alpha: 0.18)
+        aimSectorNode.strokeColor = UIColor(red: 1.0, green: 0.68, blue: 0.14, alpha: 0.85)
+        aimSectorNode.lineWidth = 1.6
         aimSectorNode.isHidden = false
 
-        aimGuideRay.isHidden = false
-        let path = CGMutablePath()
+        // Degree scale ticks along outer arc (every 5°, major ticks every 15°)
+        let ticksPath = CGMutablePath()
+        let startTick = Int(ceil(Double(minDeg) / 5.0)) * 5
+        let endTick = Int(floor(Double(maxDeg) / 5.0)) * 5
         let dirSign: CGFloat = direction >= 0 ? 1.0 : -1.0
+        if startTick <= endTick {
+            for deg in stride(from: startTick, through: endTick, by: 5) {
+                let rad = CGFloat(deg) * .pi / 180.0
+                let isMajor = (deg % 15 == 0)
+                let innerR = sectorRadius - (isMajor ? 8.0 : 4.5)
+                let pOut = CGPoint(x: origin.x + cos(rad) * sectorRadius * dirSign, y: origin.y + sin(rad) * sectorRadius)
+                let pIn = CGPoint(x: origin.x + cos(rad) * innerR * dirSign, y: origin.y + sin(rad) * innerR)
+                ticksPath.move(to: pIn)
+                ticksPath.addLine(to: pOut)
+            }
+        }
+        aimTicksNode.path = ticksPath
+        aimTicksNode.strokeColor = UIColor(red: 1.0, green: 0.90, blue: 0.45, alpha: 0.72)
+        aimTicksNode.lineWidth = 1.1
+        aimTicksNode.isHidden = false
+
+        // Long primary needle ray
+        aimGuideRay.isHidden = false
+        let rayPath = CGMutablePath()
         let rad = CGFloat(playerAngleDeg) * .pi / 180.0
-        let tip = CGPoint(x: origin.x + cos(rad) * 86.0 * dirSign, y: origin.y + sin(rad) * 86.0)
-        path.move(to: origin)
-        path.addLine(to: tip)
+        let tip = CGPoint(x: origin.x + cos(rad) * 104.0 * dirSign, y: origin.y + sin(rad) * 104.0)
+        rayPath.move(to: origin)
+        rayPath.addLine(to: tip)
+        aimGuideRay.path = rayPath
+        aimGuideRay.strokeColor = UIColor(red: 1.0, green: 0.78, blue: 0.16, alpha: 0.96)
+        aimGuideRay.lineWidth = 2.6
+        aimGuideRay.glowWidth = 1.2
 
         if let g = guide, g.active {
             let gSign: CGFloat = g.direction >= 0 ? 1.0 : -1.0
             let gRad = CGFloat(g.angle) * .pi / 180.0
-            let gTip = CGPoint(x: origin.x + cos(gRad) * 115.0 * gSign, y: origin.y + sin(gRad) * 115.0)
-            path.move(to: origin)
-            path.addLine(to: gTip)
+            let gTip = CGPoint(x: origin.x + cos(gRad) * 126.0 * gSign, y: origin.y + sin(gRad) * 126.0)
+            let gPath = CGMutablePath()
+            gPath.move(to: origin)
+            gPath.addLine(to: gTip)
+            aimGuideOverlayRay.path = gPath
+            aimGuideOverlayRay.strokeColor = UIColor(red: 0.25, green: 1.0, blue: 0.55, alpha: 0.92)
+            aimGuideOverlayRay.lineWidth = 2.2
+            aimGuideOverlayRay.glowWidth = 1.0
+            aimGuideOverlayRay.isHidden = false
+        } else {
+            aimGuideOverlayRay.isHidden = true
+        }
+    }
+
+    func showFloatingDamage(amount: Int, isCrit: Bool, isHeal: Bool) {
+        let absAmount = max(0, abs(amount))
+        let digits = String(absAmount)
+        let prefix = isHeal ? "bloodnuma" : (isCrit ? "bloodnuma" : "bloodnum")
+
+        let floatRoot = SKNode()
+        floatRoot.zPosition = 32
+        floatRoot.position = CGPoint(x: CGFloat.random(in: -10...10), y: hudContainer.position.y + 112.0)
+
+        var digitSprites: [SKSpriteNode] = []
+        var allFound = !digits.isEmpty
+        for ch in digits {
+            let key = "native_ui/game/asset.game.\(prefix)\(ch)asset.png"
+            if let img = AssetManager.shared.swfImage(key), let cg = img.cgImage {
+                let tex = SKTexture(cgImage: cg)
+                tex.filteringMode = .linear
+                let sprite = SKSpriteNode(texture: tex)
+                let rawSz = img.size
+                let targetH: CGFloat = isCrit ? 28.0 : 22.0
+                let scale = rawSz.height > 0 ? (targetH / rawSz.height) : 1.0
+                sprite.size = CGSize(width: max(12.0, rawSz.width * scale), height: targetH)
+                if isHeal {
+                    sprite.color = UIColor(red: 0.25, green: 1.0, blue: 0.45, alpha: 1.0)
+                    sprite.colorBlendFactor = 0.65
+                }
+                digitSprites.append(sprite)
+            } else {
+                allFound = false
+                break
+            }
         }
 
-        aimGuideRay.path = path
-        aimGuideRay.strokeColor = (guide?.active == true)
-            ? UIColor(red: 0.25, green: 1.0, blue: 0.55, alpha: 0.9)
-            : UIColor(red: 1.0, green: 0.85, blue: 0.25, alpha: 0.85)
-        aimGuideRay.lineWidth = 2.2
+        if allFound && !digitSprites.isEmpty {
+            let signLabel = SKLabelNode(fontNamed: "AvenirNext-Heavy")
+            signLabel.text = isHeal ? "+" : "-"
+            signLabel.fontSize = isCrit ? 24 : 20
+            signLabel.fontColor = isHeal
+                ? UIColor(red: 0.28, green: 0.98, blue: 0.45, alpha: 1.0)
+                : (isCrit ? UIColor(red: 1.0, green: 0.88, blue: 0.22, alpha: 1.0) : UIColor(red: 1.0, green: 0.30, blue: 0.24, alpha: 1.0))
+            signLabel.verticalAlignmentMode = .center
+            signLabel.horizontalAlignmentMode = .center
+
+            let signWidth: CGFloat = 14.0
+            let kerningOverlap: CGFloat = 2.0
+            let digitsTotalW = digitSprites.reduce(CGFloat(0)) { $0 + $1.size.width } - CGFloat(max(0, digitSprites.count - 1)) * kerningOverlap
+            let totalW = signWidth + digitsTotalW
+            var cursorX = -totalW * 0.5 + signWidth * 0.5
+
+            signLabel.position = CGPoint(x: cursorX, y: 0)
+            floatRoot.addChild(signLabel)
+            cursorX += signWidth * 0.5
+
+            for sp in digitSprites {
+                sp.position = CGPoint(x: cursorX + sp.size.width * 0.5, y: 0)
+                floatRoot.addChild(sp)
+                cursorX += sp.size.width - kerningOverlap
+            }
+
+            if isCrit {
+                let critTag = SKLabelNode(fontNamed: "AvenirNext-Heavy")
+                critTag.text = "💥 BẠO!"
+                critTag.fontSize = 14
+                critTag.fontColor = UIColor(red: 1.0, green: 0.92, blue: 0.25, alpha: 1.0)
+                critTag.verticalAlignmentMode = .bottom
+                critTag.position = CGPoint(x: 0, y: 16)
+                floatRoot.addChild(critTag)
+            }
+        } else {
+            let lbl = SKLabelNode(fontNamed: "AvenirNext-Heavy")
+            lbl.text = isHeal ? "+\(absAmount)" : (isCrit ? "💥 BẠO -\(absAmount)" : "-\(absAmount)")
+            lbl.fontSize = isCrit ? 23 : 19
+            lbl.fontColor = isHeal
+                ? .systemGreen
+                : (isCrit ? .systemYellow : UIColor(red: 1.0, green: 0.28, blue: 0.24, alpha: 1.0))
+            lbl.verticalAlignmentMode = .center
+            floatRoot.addChild(lbl)
+        }
+
+        addChild(floatRoot)
+        let peakScale: CGFloat = isCrit ? 1.42 : 1.18
+        let settleScale: CGFloat = isCrit ? 1.28 : 1.0
+        floatRoot.setScale(0.45)
+        floatRoot.run(SKAction.sequence([
+            SKAction.group([
+                SKAction.sequence([
+                    SKAction.scale(to: peakScale, duration: 0.12),
+                    SKAction.scale(to: settleScale, duration: 0.10)
+                ]),
+                SKAction.moveBy(x: 0, y: 58, duration: 0.92),
+                SKAction.sequence([
+                    SKAction.wait(forDuration: 0.52),
+                    SKAction.fadeOut(withDuration: 0.40)
+                ])
+            ]),
+            SKAction.removeFromParent()
+        ]))
     }
 
     func playAnim(_ state: ChibiAnimState) {

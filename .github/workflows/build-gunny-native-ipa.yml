@@ -48,22 +48,104 @@ jobs:
             exit 1
           fi
 
+      - name: Merge & Embed GunnyOfflineNative.pak
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        working-directory: native
+        run: |
+          APP_PATH="build_out/Build/Products/Release-iphoneos/GunnyNative.app"
+          test -d "$APP_PATH"
+          mkdir -p /tmp/paks
+          gh release download offline-assets-v1 -p "GameAssets.pak" -D /tmp/paks --clobber
+          gh release download native-offline-pak-v1 -p "NativeOfflineOverlay.pak" -D /tmp/paks --clobber
+          python3 - << 'PY'
+          import os, struct
+
+          def read_pak(path):
+              with open(path, "rb") as f:
+                  magic, ver, count = struct.unpack("<4sII", f.read(12))
+                  assert magic == b"GPAK" and ver == 1, f"Bad pak {path}: {magic} v{ver}"
+                  entries = {}
+                  for _ in range(count):
+                      (klen,) = struct.unpack("<H", f.read(2))
+                      key = f.read(klen).decode("utf-8")
+                      off, sz = struct.unpack("<QQ", f.read(16))
+                      entries[key] = (off, sz)
+                  return entries
+
+          base_path = "/tmp/paks/GameAssets.pak"
+          overlay_path = "/tmp/paks/NativeOfflineOverlay.pak"
+          out_path = "build_out/Build/Products/Release-iphoneos/GunnyNative.app/GunnyOfflineNative.pak"
+
+          base_entries = read_pak(base_path)
+          overlay_entries = read_pak(overlay_path)
+
+          skip_exts = (".swf", ".wasm", ".js", ".flv", ".html")
+          merged = []
+          with open(base_path, "rb") as fb:
+              for k, (off, sz) in base_entries.items():
+                  if k in overlay_entries:
+                      continue
+                  if k.lower().endswith(skip_exts):
+                      continue
+                  merged.append((k, fb, off, sz))
+          with open(overlay_path, "rb") as fo:
+              for k, (off, sz) in overlay_entries.items():
+                  if k.lower().endswith(skip_exts):
+                      continue
+                  merged.append((k, fo, off, sz))
+
+          merged.sort(key=lambda x: x[0])
+          header_size = 12 + sum(2 + len(k.encode("utf-8")) + 16 for k, _, _, _ in merged)
+          cur_off = header_size
+          index_records = []
+          for k, fobj, src_off, sz in merged:
+              index_records.append((k, cur_off, sz))
+              cur_off += sz
+
+          with open(out_path, "wb") as out:
+              out.write(struct.pack("<4sII", b"GPAK", 1, len(merged)))
+              for k, dst_off, sz in index_records:
+                  kb = k.encode("utf-8")
+                  out.write(struct.pack("<H", len(kb)))
+                  out.write(kb)
+                  out.write(struct.pack("<QQ", dst_off, sz))
+              for _, fobj, src_off, sz in merged:
+                  fobj.seek(src_off)
+                  rem = sz
+                  while rem > 0:
+                      chunk = fobj.read(min(rem, 4 * 1024 * 1024))
+                      if not chunk:
+                          raise RuntimeError("Unexpected EOF reading source pak")
+                      out.write(chunk)
+                      rem -= len(chunk)
+
+          keys = [k for k, _, _ in index_records]
+          key_set = set(keys)
+          assert "offline_db.json" in key_set, "Missing offline_db.json"
+          assert "ui_layout_manifest.json" in key_set, "Missing ui_layout_manifest.json"
+          assert "native_atlas.json" in key_set, "Missing native_atlas.json"
+          ui_cnt = sum(1 for k in keys if k.startswith("native_ui/"))
+          crater_cnt = sum(1 for k in keys if k.lower().endswith("/crater.png"))
+          swf_cnt = sum(1 for k in keys if k.lower().endswith((".swf", ".wasm")))
+          print(f"GunnyOfflineNative.pak built: {len(keys)} entries, {os.path.getsize(out_path)/1024/1024:.2f} MB, ui={ui_cnt}, craters={crater_cnt}, swf/wasm={swf_cnt}")
+          assert ui_cnt >= 2000, f"Too few native_ui entries: {ui_cnt}"
+          assert crater_cnt >= 50, f"Too few crater entries: {crater_cnt}"
+          assert swf_cnt == 0, f"Unexpected swf/wasm entries: {swf_cnt}"
+          PY
+
       - name: Package Payload into Gunny30_Native.ipa
         working-directory: native
         run: |
           APP_PATH="build_out/Build/Products/Release-iphoneos/GunnyNative.app"
           test -d "$APP_PATH"
           file "$APP_PATH/GunnyNative"
-          if [ -d "NativeBundleAssets" ] && [ ! -d "$APP_PATH/NativeBundleAssets" ]; then
-            echo "Copying NativeBundleAssets into app bundle..."
-            cp -R NativeBundleAssets "$APP_PATH/NativeBundleAssets"
-          fi
-          test -f "$APP_PATH/NativeBundleAssets/native_atlas.json"
-          ls -lh "$APP_PATH/NativeBundleAssets"
+          test -f "$APP_PATH/GunnyOfflineNative.pak"
+          rm -rf "$APP_PATH/NativeBundleAssets"
           rm -rf Payload Gunny30_Native.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -r -9 Gunny30_Native.ipa Payload
+          zip -r -1 Gunny30_Native.ipa Payload
           ls -lh Gunny30_Native.ipa
 
       - name: Upload Native IPA Artifact
@@ -81,5 +163,5 @@ jobs:
           gh release delete "$TAG" --yes 2>/dev/null || true
           git push --delete origin "$TAG" 2>/dev/null || true
           gh release create "$TAG" native/Gunny30_Native.ipa \
-            --title "Gunny 3.0 Native iOS (100% Swift + SpriteKit 120FPS .IPA cho ESign)" \
-            --notes "Phiên bản **100% Native iOS (Swift 5 + SpriteKit Metal, 0% Ruffle, 0% Flash, 60/120 FPS)**. Cài song song với bản Gunny 3.0 Ruffle qua **ESign**!"
+            --title "Gunny 3.0 Native iOS v4.0.0 (100% Offline Standalone Swift + SWF Remake)" \
+            --notes "Phiên bản **v4.0.0 — 100% Offline Standalone trên iPhone/iPad** (0% Ruffle, 0% WKWebView, không cần bật PC). Tích hợp GunnyOfflineNative.pak (DB 174 map / 1586 đạn / 7641 vật phẩm, 12 SWF giao diện tiếng Việt 1000x600 & vật lý Euler C# Game.Logic + phá địa hình crater.png)."

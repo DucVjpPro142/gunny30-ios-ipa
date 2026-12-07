@@ -22,6 +22,11 @@ final class AssetManager {
     private(set) var shopItems: [Int: ShopItemListing] = [:]
     private(set) var shopTabs: [Int: [Int]] = [:]
     private(set) var pveDungeons: [PveDungeonMeta] = []
+    private(set) var strengthenGoods: [StrengthenEvolutionRule] = []
+    private(set) var fusionFormulas: [FusionFormulaRule] = []
+    private(set) var levelTable: [LevelExpEntry] = []
+    private(set) var offlineQuests: [QuestEntry] = []
+    private(set) var swfAssets: [String: SWFSpriteSheetMeta] = [:]
 
     private(set) var atlasSprites: [String: AtlasSpriteMeta] = [:]
     private(set) var atlasAliases: [String: String] = [:]
@@ -45,14 +50,49 @@ final class AssetManager {
         memImages.countLimit = 450
 
         loadNativeAtlasManifest()
+        loadEmbeddedPakMetadata()
+    }
+
+    private func loadEmbeddedPakMetadata() {
+        guard PakArchive.shared.isLoaded else { return }
+        if let dbData = PakArchive.shared.data(for: "offline_db.json"),
+           let dbJson = try? JSONSerialization.jsonObject(with: dbData) as? [String: Any] {
+            applyBootstrapJSON(dbJson)
+        }
+        if let mfData = PakArchive.shared.data(for: "ui_layout_manifest.json"),
+           let mfJson = try? JSONSerialization.jsonObject(with: mfData) as? [String: Any],
+           let rawAssets = mfJson["assets"] as? [String: [String: Any]] {
+            var parsed: [String: SWFSpriteSheetMeta] = [:]
+            for (k, info) in rawAssets {
+                let meta = SWFSpriteSheetMeta(
+                    key: k.lowercased(),
+                    w: info["w"] as? Int ?? 0,
+                    h: info["h"] as? Int ?? 0,
+                    cols: info["cols"] as? Int ?? 1,
+                    frames: info["frames"] as? Int ?? 1,
+                    fw: info["fw"] as? Int ?? (info["w"] as? Int ?? 0),
+                    fh: info["fh"] as? Int ?? (info["h"] as? Int ?? 0)
+                )
+                parsed[k.lowercased()] = meta
+            }
+            self.swfAssets = parsed
+        }
     }
 
     private func loadNativeAtlasManifest() {
-        let manifestURL = nativeBundleRoot?.appendingPathComponent("native_atlas.json")
-            ?? Bundle.main.url(forResource: "native_atlas", withExtension: "json", subdirectory: "NativeBundleAssets")
-            ?? Bundle.main.url(forResource: "native_atlas", withExtension: "json")
-        guard let url = manifestURL,
-              let data = try? Data(contentsOf: url),
+        var loadedData: Data?
+        if PakArchive.shared.isLoaded {
+            loadedData = PakArchive.shared.data(for: "resource/native_v1/native_atlas.json")
+        }
+        if loadedData == nil {
+            let manifestURL = nativeBundleRoot?.appendingPathComponent("native_atlas.json")
+                ?? Bundle.main.url(forResource: "native_atlas", withExtension: "json", subdirectory: "NativeBundleAssets")
+                ?? Bundle.main.url(forResource: "native_atlas", withExtension: "json")
+            if let url = manifestURL {
+                loadedData = try? Data(contentsOf: url)
+            }
+        }
+        guard let data = loadedData,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return
         }
@@ -146,7 +186,12 @@ final class AssetManager {
                     hasFore: m["hasFore"] as? Bool ?? false,
                     hasBack: m["hasBack"] as? Bool ?? true,
                     hasDead: m["hasDead"] as? Bool ?? false,
-                    type: m["type"] as? Int ?? 3
+                    type: m["type"] as? Int ?? 3,
+                    posX: m["posX"] as? String ?? "",
+                    posX1: m["posX1"] as? String ?? "",
+                    weight: (m["weight"] as? NSNumber)?.doubleValue ?? 70.0,
+                    dragIndex: (m["dragIndex"] as? NSNumber)?.doubleValue ?? 1.0,
+                    backMusic: m["backMusic"] as? String ?? ""
                 )
             }
         }
@@ -179,7 +224,12 @@ final class AssetManager {
                     shootSound: b["shootSound"] as? String ?? "",
                     bombSound: b["bombSound"] as? String ?? "",
                     isSpin: parseBool(b["isSpin"]),
-                    shake: parseBool(b["shake"])
+                    shake: parseBool(b["shake"]),
+                    mass: (b["mass"] as? NSNumber)?.doubleValue ?? 10.0,
+                    wind: (b["wind"] as? NSNumber)?.doubleValue ?? 240.0,
+                    dragIndex: (b["dragIndex"] as? NSNumber)?.doubleValue ?? 1.0,
+                    weight: (b["weight"] as? NSNumber)?.doubleValue ?? 70.0,
+                    hasTunnel: b["hasTunnel"] == nil ? true : parseBool(b["hasTunnel"])
                 )
             }
         }
@@ -209,6 +259,9 @@ final class AssetManager {
                 let canComp = r.count >= 21 ? ((r[20] as? Int ?? 0) != 0) : [1, 2, 5, 7, 8, 9, 27].contains(cat)
                 let fusType = r.count >= 22 ? (r[21] as? Int ?? 0) : ([8, 9, 11, 35].contains(cat) ? 1 : 0)
                 let lv = r.count >= 23 ? max(1, r[22] as? Int ?? 1) : 1
+                let fusRate = r.count >= 24 ? (r[23] as? Int ?? 0) : 0
+                let fusNeed = r.count >= 25 ? (r[24] as? Int ?? 0) : 0
+                let maxCnt = r.count >= 26 ? max(1, r[25] as? Int ?? 999) : 999
                 newItems[id] = ItemTemplate(
                     id: id,
                     name: r[1] as? String ?? "Vật phẩm #\(id)",
@@ -232,7 +285,10 @@ final class AssetManager {
                     p8: r[19] as? Int ?? 0,
                     canCompose: canComp,
                     fusionType: fusType,
-                    level: lv
+                    level: lv,
+                    fusionRate: fusRate,
+                    fusionNeedRate: fusNeed,
+                    maxCount: maxCnt
                 )
             }
         }
@@ -333,6 +389,92 @@ final class AssetManager {
             if $0.ordering != $1.ordering { return $0.ordering < $1.ordering }
             return $0.id < $1.id
         }
+
+        if let sgArr = json["strengthenGoods"] as? [[String: Any]] {
+            self.strengthenGoods = sgArr.map {
+                StrengthenEvolutionRule(
+                    level: $0["lv"] as? Int ?? 0,
+                    currentEquip: $0["cur"] as? Int ?? 0,
+                    gainEquip: $0["gain"] as? Int ?? 0,
+                    originEquip: $0["orig"] as? Int ?? 0
+                )
+            }
+        }
+
+        if let fArr = json["fusions"] as? [[String: Any]] {
+            self.fusionFormulas = fArr.map {
+                FusionFormulaRule(
+                    id: $0["id"] as? Int ?? 0,
+                    items: [$0["i1"] as? Int ?? 0, $0["i2"] as? Int ?? 0, $0["i3"] as? Int ?? 0, $0["i4"] as? Int ?? 0],
+                    reward: $0["reward"] as? Int ?? 0
+                )
+            }
+        }
+
+        if let lvArr = json["levels"] as? [[String: Any]] {
+            self.levelTable = lvArr.map {
+                LevelExpEntry(
+                    grade: $0["grade"] as? Int ?? 1,
+                    gp: $0["gp"] as? Int ?? 0,
+                    blood: $0["blood"] as? Int ?? 1000
+                )
+            }.sorted { $0.grade < $1.grade }
+        }
+
+        if let qArr = json["quests"] as? [[String: Any]] {
+            self.offlineQuests = qArr.compactMap { q in
+                let qid = q["id"] as? Int ?? 0
+                guard qid > 0 else { return nil }
+                let conds = (q["conditions"] as? [[String: Any]] ?? []).map { c in
+                    QuestConditionItem(
+                        id: c["id"] as? Int ?? 0,
+                        type: c["type"] as? Int ?? 0,
+                        title: c["title"] as? String ?? "",
+                        current: 0,
+                        target: max(1, c["para2"] as? Int ?? 1),
+                        isComplete: false,
+                        isOptional: c["isOptional"] as? Bool ?? false
+                    )
+                }
+                let rws = (q["itemRewards"] as? [[String: Any]] ?? []).map { r in
+                    QuestRewardItem(
+                        templateId: r["templateId"] as? Int ?? 0,
+                        count: max(1, r["count"] as? Int ?? 1),
+                        validDate: r["validDate"] as? Int ?? 0,
+                        isSelect: r["isSelect"] as? Bool ?? false,
+                        strengthenLevel: r["strengthenLevel"] as? Int ?? 0,
+                        attackCompose: r["attackCompose"] as? Int ?? 0,
+                        defendCompose: r["defendCompose"] as? Int ?? 0,
+                        agilityCompose: r["agilityCompose"] as? Int ?? 0,
+                        luckCompose: r["luckCompose"] as? Int ?? 0,
+                        isBind: r["isBind"] as? Bool ?? true
+                    )
+                }
+                return QuestEntry(
+                    id: qid,
+                    questType: q["questType"] as? Int ?? 0,
+                    title: q["title"] as? String ?? "Nhiệm vụ #\(qid)",
+                    detail: q["detail"] as? String ?? "",
+                    objective: q["objective"] as? String ?? "",
+                    needMinLevel: q["needMinLevel"] as? Int ?? 1,
+                    needMaxLevel: q["needMaxLevel"] as? Int ?? 99,
+                    canRepeat: q["canRepeat"] as? Bool ?? false,
+                    repeatFinish: 0,
+                    randDouble: 1,
+                    isAccepted: true,
+                    isComplete: false,
+                    canClaim: conds.isEmpty,
+                    gp: q["gp"] as? Int ?? 0,
+                    gold: q["gold"] as? Int ?? 0,
+                    money: q["money"] as? Int ?? 0,
+                    giftToken: q["giftToken"] as? Int ?? 0,
+                    medal: q["medal"] as? Int ?? 0,
+                    offer: q["offer"] as? Int ?? 0,
+                    itemRewards: rws,
+                    conditions: conds
+                )
+            }
+        }
     }
 
     func iconPath(for tpl: ItemTemplate) -> String {
@@ -363,6 +505,19 @@ final class AssetManager {
         if let cached = memImages.object(forKey: key) {
             completion(cached)
             return
+        }
+
+        if PakArchive.shared.isLoaded {
+            if let pakImg = PakArchive.shared.image(for: relativePath) {
+                memImages.setObject(pakImg, forKey: key)
+                completion(pakImg)
+                return
+            }
+            if let fb = fallbackPath, fb != relativePath, let pakFb = PakArchive.shared.image(for: fb) {
+                memImages.setObject(pakFb, forKey: fb as NSString)
+                completion(pakFb)
+                return
+            }
         }
 
         let safeFile = relativePath.replacingOccurrences(of: "/", with: "__")
@@ -499,14 +654,77 @@ final class AssetManager {
         }.resume()
     }
 
+    func swfImage(_ relKey: String) -> UIImage? {
+        let clean = relKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !clean.isEmpty else { return nil }
+        let path = clean.hasPrefix("native_ui/") ? clean : "native_ui/\(clean)"
+        let cacheKey = ("swf:" + path) as NSString
+        if let cached = memImages.object(forKey: cacheKey) {
+            return cached
+        }
+        if let img = PakArchive.shared.image(for: path) {
+            memImages.setObject(img, forKey: cacheKey)
+            return img
+        }
+        return nil
+    }
+
+    func swfFrames(_ relKey: String) -> [UIImage]? {
+        let clean = relKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !clean.isEmpty else { return nil }
+        let stripKey = clean.hasPrefix("native_ui/") ? clean : "native_ui/\(clean)"
+        if let meta = swfAssets[stripKey], meta.frames > 1, meta.fw > 0, meta.fh > 0,
+           let stripImg = swfImage(stripKey), let cg = stripImg.cgImage {
+            var res: [UIImage] = []
+            for i in 0..<meta.frames {
+                let rect = CGRect(x: i * meta.fw, y: 0, width: meta.fw, height: meta.fh)
+                if rect.maxX <= CGFloat(cg.width), rect.maxY <= CGFloat(cg.height),
+                   let sub = cg.cropping(to: rect) {
+                    res.append(UIImage(cgImage: sub))
+                }
+            }
+            if !res.isEmpty { return res }
+        }
+        if let single = swfImage(stripKey) {
+            return [single]
+        }
+        return nil
+    }
+
+    func craterBitmaps(craterId: Int) -> (crater: UIImage?, brink: UIImage?) {
+        let cid = craterId > 0 ? craterId : 101
+        let cKey = "resource/v1.1/image/bomb/crater/\(cid)/crater.png"
+        let bKey = "resource/v1.1/image/bomb/crater/\(cid)/craterbrink.png"
+        let cFb = "resource/v1.1/image/bomb/crater/101/crater.png"
+        let bFb = "resource/v1.1/image/bomb/crater/101/craterbrink.png"
+        let cImg = PakArchive.shared.image(for: cKey) ?? PakArchive.shared.image(for: cFb)
+        let bImg = PakArchive.shared.image(for: bKey) ?? PakArchive.shared.image(for: bFb)
+        return (cImg, bImg)
+    }
+
     func bundledUIImage(named key: String) -> UIImage? {
         let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !lower.isEmpty, let root = nativeBundleRoot else { return nil }
+        guard !lower.isEmpty else { return nil }
 
         let cacheKey = "native_ui:\(lower)" as NSString
         if let cached = memImages.object(forKey: cacheKey) {
             return cached
         }
+
+        if PakArchive.shared.isLoaded {
+            if let relPath = uiFiles[lower], let img = PakArchive.shared.image(for: "resource/native_v1/\(relPath)") {
+                memImages.setObject(img, forKey: cacheKey)
+                return img
+            }
+            for ext in ["png", "jpg"] {
+                if let img = PakArchive.shared.image(for: "resource/native_v1/ui/\(lower).\(ext)") {
+                    memImages.setObject(img, forKey: cacheKey)
+                    return img
+                }
+            }
+        }
+
+        guard let root = nativeBundleRoot else { return nil }
 
         if let relPath = uiFiles[lower] {
             let url = root.appendingPathComponent(relPath)
@@ -564,6 +782,12 @@ final class AssetManager {
             } else {
                 DispatchQueue.main.async { completion(nil, meta.fps) }
             }
+        }
+
+        if PakArchive.shared.isLoaded,
+           let pakImg = PakArchive.shared.image(for: "resource/native_v1/\(meta.relPath)") {
+            finishWithImage(pakImg)
+            return
         }
 
         if meta.inBundle, let bundleURL = nativeBundleRoot?.appendingPathComponent(meta.relPath),

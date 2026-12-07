@@ -6,8 +6,8 @@ options:
   xcodeVersion: "15.0"
 settings:
   base:
-    MARKETING_VERSION: "3.2.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "4.0.0"
+    CURRENT_PROJECT_VERSION: "5"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: NO
@@ -24,10 +24,10 @@ targets:
     info:
       path: GunnyNative/Info.plist
       properties:
-        CFBundleDisplayName: "Gunny Native"
+        CFBundleDisplayName: "Gunny 3.0"
         CFBundleName: "GunnyNative"
-        CFBundleShortVersionString: "3.2.0"
-        CFBundleVersion: "4"
+        CFBundleShortVersionString: "4.0.0"
+        CFBundleVersion: "5"
         LSRequiresIPhoneOS: true
         UIRequiresFullScreen: true
         UIStatusBarHidden: true

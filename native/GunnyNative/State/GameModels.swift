@@ -99,6 +99,9 @@ struct ItemTemplate {
     var canCompose: Bool = false
     var fusionType: Int = 0
     var level: Int = 1
+    var fusionRate: Int = 0
+    var fusionNeedRate: Int = 0
+    var maxCount: Int = 999
 }
 
 struct MapMeta {
@@ -112,6 +115,31 @@ struct MapMeta {
     let hasBack: Bool
     let hasDead: Bool
     let type: Int
+    var posX: String = ""
+    var posX1: String = ""
+    var weight: Double = 70.0
+    var dragIndex: Double = 1.0
+    var backMusic: String = ""
+
+    var team1SpawnPoints: [CGPoint] {
+        Self.parseSpawnPoints(posX)
+    }
+
+    var team2SpawnPoints: [CGPoint] {
+        Self.parseSpawnPoints(posX1)
+    }
+
+    private static func parseSpawnPoints(_ raw: String) -> [CGPoint] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return trimmed.split(separator: "|").compactMap { tok -> CGPoint? in
+            let parts = tok.split(separator: ",")
+            guard parts.count >= 2,
+                  let x = Double(parts[0].trimmingCharacters(in: .whitespaces)),
+                  let y = Double(parts[1].trimmingCharacters(in: .whitespaces)) else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+    }
 }
 
 struct BallMeta {
@@ -128,6 +156,11 @@ struct BallMeta {
     var bombSound: String = ""
     var isSpin: Bool = false
     var shake: Bool = false
+    var mass: Double = 10.0
+    var wind: Double = 240.0
+    var dragIndex: Double = 1.0
+    var weight: Double = 70.0
+    var hasTunnel: Bool = true
 }
 
 struct WeaponBallConfig {
@@ -379,6 +412,70 @@ extension Notification.Name {
     static let gunnyFusionPreview = Notification.Name("gunnyFusionPreview")
     static let gunnyQuestsUpdated = Notification.Name("gunnyQuestsUpdated")
     static let gunnyShopPurchased = Notification.Name("gunnyShopPurchased")
+    static let gunnyOfflineModeChanged = Notification.Name("gunnyOfflineModeChanged")
+}
+
+struct StrengthenEvolutionRule {
+    let level: Int
+    let currentEquip: Int
+    let gainEquip: Int
+    let originEquip: Int
+}
+
+struct FusionFormulaRule {
+    let id: Int
+    let items: [Int]
+    let reward: Int
+}
+
+struct LevelExpEntry {
+    let grade: Int
+    let gp: Int
+    let blood: Int
+}
+
+enum OfflineBotDifficulty: Int, Codable, CaseIterable {
+    case rookie = 0
+    case normal = 1
+    case master = 2
+    case legend = 3
+
+    var title: String {
+        switch self {
+        case .rookie: return "Tân Thủ"
+        case .normal: return "Thường"
+        case .master: return "Cao Thủ"
+        case .legend: return "Huyền Thoại"
+        }
+    }
+
+    var aimSpreadDegrees: Double {
+        switch self {
+        case .rookie: return 7.5
+        case .normal: return 3.8
+        case .master: return 1.5
+        case .legend: return 0.35
+        }
+    }
+
+    var powerSpreadPercent: Double {
+        switch self {
+        case .rookie: return 0.08
+        case .normal: return 0.04
+        case .master: return 0.015
+        case .legend: return 0.004
+        }
+    }
+}
+
+struct SWFSpriteSheetMeta {
+    let key: String
+    let w: Int
+    let h: Int
+    let cols: Int
+    let frames: Int
+    let fw: Int
+    let fh: Int
 }
 
 enum ShopCurrencyKind: Equatable {

@@ -10,6 +10,7 @@ final class LauncherViewController: UIViewController {
     private let usernameField = UITextField()
     private let passwordField = UITextField()
     private let statusLabel = UILabel()
+    private let backOfflineBtn = GunnyTheme.makeActionButton(title: "◀ Chơi Offline trên iPhone", bg: GunnyTheme.emerald, fontSize: 12)
     private let loginButton = GunnyTheme.makeActionButton(title: "🚀 ĐĂNG NHẬP NATIVE 120FPS", bg: GunnyTheme.amber, fontSize: 16)
 
     private let kSavedServer = "gunny_native_server_url"
@@ -61,6 +62,10 @@ final class LauncherViewController: UIViewController {
         view.addSubview(femaleCharacterView)
 
         view.addSubview(card)
+
+        backOfflineBtn.contentEdgeInsets = UIEdgeInsets(top: 7, left: 12, bottom: 7, right: 12)
+        backOfflineBtn.addTarget(self, action: #selector(tapBackToOffline), for: .touchUpInside)
+        view.addSubview(backOfflineBtn)
 
         let titleLbl = UILabel()
         titleLbl.translatesAutoresizingMaskIntoConstraints = false
@@ -118,8 +123,13 @@ final class LauncherViewController: UIViewController {
 
         let cardWidthRel = card.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.76)
         cardWidthRel.priority = .defaultHigh
+        let cardCenterY = card.centerYAnchor.constraint(equalTo: safe.centerYAnchor)
+        cardCenterY.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
+            backOfflineBtn.topAnchor.constraint(equalTo: safe.topAnchor, constant: 10),
+            backOfflineBtn.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 14),
+
             bgImageView.topAnchor.constraint(equalTo: view.topAnchor),
             bgImageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bgImageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -131,7 +141,8 @@ final class LauncherViewController: UIViewController {
             darkOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             card.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            card.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            cardCenterY,
+            card.topAnchor.constraint(greaterThanOrEqualTo: backOfflineBtn.bottomAnchor, constant: 6),
             cardWidthRel,
             card.widthAnchor.constraint(lessThanOrEqualToConstant: 600),
 
@@ -200,6 +211,11 @@ final class LauncherViewController: UIViewController {
         serverField.text = ud.string(forKey: kSavedServer) ?? "http://172.20.10.2:19082"
         usernameField.text = ud.string(forKey: kSavedUser) ?? "DucVjpPro142"
         passwordField.text = ud.string(forKey: kSavedPass) ?? "123"
+    }
+
+    @objc private func tapBackToOffline() {
+        GunnySoundManager.shared.playBackClick()
+        GameSession.shared.returnToOfflineMode()
     }
 
     @objc private func tapScanQR() {

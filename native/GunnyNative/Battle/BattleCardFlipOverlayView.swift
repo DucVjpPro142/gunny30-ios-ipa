@@ -10,7 +10,15 @@ final class BattleCardFlipOverlayView: UIView {
     private var countdownTimer: Timer?
 
     private let cardPanel = UIView()
+    private let resultTitleImageView = UIImageView()
     private let titleLabel = UILabel()
+    private let expTitleImageView = UIImageView()
+    private let expBitmapNumber = FlashBitmapNumberView(
+        prefix: "gameover/asset.experience.totalexpnum_",
+        suffix: ".png",
+        alignment: .left,
+        digitSpacing: 1
+    )
     private let rewardLabel = UILabel()
     private let picksLabel = UILabel()
     private let timerBadge = UILabel()
@@ -53,16 +61,48 @@ final class BattleCardFlipOverlayView: UIView {
         cardPanel.layer.borderColor = (state.didWin ? GunnyTheme.gold : GunnyTheme.crimson).withAlphaComponent(0.75).cgColor
         addSubview(cardPanel)
 
-        // Header
+        // Header: Ảnh gốc rightviewwin / rightviewlose + fallback label
+        let resultImg = AssetManager.shared.swfImage(
+            state.didWin ? "gameover/asset.experience.rightviewwin.png" : "gameover/asset.experience.rightviewlose.png"
+        )
+        resultTitleImageView.translatesAutoresizingMaskIntoConstraints = false
+        resultTitleImageView.image = resultImg
+        resultTitleImageView.contentMode = .scaleAspectFit
+        resultTitleImageView.isHidden = (resultImg == nil)
+
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = state.didWin ? "🏆 CHIẾN THẮNG!" : "💀 THẤT BẠI"
         titleLabel.font = .systemFont(ofSize: 20, weight: .black)
         titleLabel.textColor = state.didWin ? GunnyTheme.gold : UIColor(red: 1.0, green: 0.42, blue: 0.42, alpha: 1.0)
+        titleLabel.isHidden = (resultImg != nil)
+
+        let expTxtImg = AssetManager.shared.swfImage("gameover/asset.experience.totalexptxt.png")
+        expTitleImageView.translatesAutoresizingMaskIntoConstraints = false
+        expTitleImageView.image = expTxtImg
+        expTitleImageView.contentMode = .scaleAspectFit
+        expTitleImageView.isHidden = (expTxtImg == nil)
+
+        expBitmapNumber.translatesAutoresizingMaskIntoConstraints = false
+        expBitmapNumber.fallbackTintColor = GunnyTheme.gold
+        expBitmapNumber.setValue(state.gainGP, showPlusSign: true)
 
         rewardLabel.translatesAutoresizingMaskIntoConstraints = false
-        rewardLabel.text = "+\(GunnyTheme.formatNumber(state.gainGP)) EXP   •   +\(GunnyTheme.formatNumber(state.gainOffer)) Công trạng"
+        var offerText = ""
+        if expTxtImg == nil {
+            offerText = "EXP"
+        }
+        if state.gainOffer > 0 {
+            offerText += (offerText.isEmpty ? "" : "   •   ") + "+\(GunnyTheme.formatNumber(state.gainOffer)) Công trạng"
+        }
+        rewardLabel.text = offerText
         rewardLabel.font = .systemFont(ofSize: 12, weight: .bold)
         rewardLabel.textColor = .white
+
+        let expRow = UIStackView(arrangedSubviews: [expTitleImageView, expBitmapNumber, rewardLabel])
+        expRow.translatesAutoresizingMaskIntoConstraints = false
+        expRow.axis = .horizontal
+        expRow.spacing = 6
+        expRow.alignment = .center
 
         picksLabel.translatesAutoresizingMaskIntoConstraints = false
         picksLabel.font = .systemFont(ofSize: 12, weight: .heavy)
@@ -86,10 +126,11 @@ final class BattleCardFlipOverlayView: UIView {
         headerRightStack.spacing = 10
         headerRightStack.alignment = .center
 
-        let headerCenterStack = UIStackView(arrangedSubviews: [titleLabel, rewardLabel])
+        let headerCenterStack = UIStackView(arrangedSubviews: [resultTitleImageView, titleLabel, expRow])
         headerCenterStack.translatesAutoresizingMaskIntoConstraints = false
         headerCenterStack.axis = .vertical
-        headerCenterStack.spacing = 2
+        headerCenterStack.spacing = 4
+        headerCenterStack.alignment = .leading
 
         cardPanel.addSubview(headerCenterStack)
         cardPanel.addSubview(headerRightStack)
@@ -146,8 +187,16 @@ final class BattleCardFlipOverlayView: UIView {
             cardPanel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             cardPanel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
             cardPanel.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -20),
-            cardPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: total > 9 ? 540 : 340),
+            cardPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: total > 9 ? 540 : 350),
             cardPanel.heightAnchor.constraint(lessThanOrEqualTo: safe.heightAnchor, constant: -14),
+
+            resultTitleImageView.heightAnchor.constraint(equalToConstant: 32),
+            resultTitleImageView.widthAnchor.constraint(lessThanOrEqualToConstant: 190),
+
+            expTitleImageView.heightAnchor.constraint(equalToConstant: 20),
+            expTitleImageView.widthAnchor.constraint(lessThanOrEqualToConstant: 110),
+            expBitmapNumber.heightAnchor.constraint(equalToConstant: 22),
+            expBitmapNumber.widthAnchor.constraint(greaterThanOrEqualToConstant: 64),
 
             headerCenterStack.leadingAnchor.constraint(equalTo: cardPanel.leadingAnchor, constant: 16),
             headerCenterStack.topAnchor.constraint(equalTo: cardPanel.topAnchor, constant: 10),
@@ -263,6 +312,7 @@ private final class CardSlotView: UIControl {
     private let compact: Bool
 
     private let backContainer = UIView()
+    private let backImageView = UIImageView()
     private let backNumberLabel = UILabel()
     private let backSymbolLabel = UILabel()
 
@@ -291,7 +341,8 @@ private final class CardSlotView: UIControl {
         clipsToBounds = true
         addTarget(self, action: #selector(didTap), for: .touchUpInside)
 
-        // Back face
+        // Mặt úp: dùng ảnh gốc gameover/asset.takeoutcard.luckycard.png
+        let luckyImg = AssetManager.shared.swfImage("gameover/asset.takeoutcard.luckycard.png")
         backContainer.translatesAutoresizingMaskIntoConstraints = false
         backContainer.backgroundColor = UIColor(red: 0.11, green: 0.17, blue: 0.34, alpha: 0.96)
         backContainer.layer.cornerRadius = compact ? 8 : 10
@@ -300,17 +351,27 @@ private final class CardSlotView: UIControl {
         backContainer.isUserInteractionEnabled = false
         addSubview(backContainer)
 
+        backImageView.translatesAutoresizingMaskIntoConstraints = false
+        backImageView.image = luckyImg
+        backImageView.contentMode = .scaleAspectFit
+        backImageView.isHidden = (luckyImg == nil)
+        backContainer.addSubview(backImageView)
+
         backSymbolLabel.translatesAutoresizingMaskIntoConstraints = false
         backSymbolLabel.text = "✦"
         backSymbolLabel.font = .systemFont(ofSize: compact ? 18 : 24, weight: .black)
         backSymbolLabel.textColor = GunnyTheme.gold.withAlphaComponent(0.9)
         backSymbolLabel.textAlignment = .center
+        backSymbolLabel.isHidden = (luckyImg != nil)
         backContainer.addSubview(backSymbolLabel)
 
         backNumberLabel.translatesAutoresizingMaskIntoConstraints = false
         backNumberLabel.text = "\(cardIndex + 1)"
-        backNumberLabel.font = .monospacedDigitSystemFont(ofSize: compact ? 10 : 11, weight: .bold)
-        backNumberLabel.textColor = UIColor(white: 0.85, alpha: 0.65)
+        backNumberLabel.font = .monospacedDigitSystemFont(ofSize: compact ? 10 : 11, weight: .black)
+        backNumberLabel.textColor = GunnyTheme.gold
+        backNumberLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        backNumberLabel.layer.cornerRadius = 6
+        backNumberLabel.clipsToBounds = true
         backNumberLabel.textAlignment = .center
         backContainer.addSubview(backNumberLabel)
 
@@ -356,11 +417,17 @@ private final class CardSlotView: UIControl {
             backContainer.topAnchor.constraint(equalTo: topAnchor),
             backContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
 
+            backImageView.leadingAnchor.constraint(equalTo: backContainer.leadingAnchor, constant: 2),
+            backImageView.trailingAnchor.constraint(equalTo: backContainer.trailingAnchor, constant: -2),
+            backImageView.topAnchor.constraint(equalTo: backContainer.topAnchor, constant: 2),
+            backImageView.bottomAnchor.constraint(equalTo: backContainer.bottomAnchor, constant: -2),
+
             backSymbolLabel.centerXAnchor.constraint(equalTo: backContainer.centerXAnchor),
             backSymbolLabel.centerYAnchor.constraint(equalTo: backContainer.centerYAnchor, constant: -5),
 
-            backNumberLabel.centerXAnchor.constraint(equalTo: backContainer.centerXAnchor),
-            backNumberLabel.topAnchor.constraint(equalTo: backSymbolLabel.bottomAnchor, constant: 1),
+            backNumberLabel.trailingAnchor.constraint(equalTo: backContainer.trailingAnchor, constant: -4),
+            backNumberLabel.bottomAnchor.constraint(equalTo: backContainer.bottomAnchor, constant: -4),
+            backNumberLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
 
             frontContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
             frontContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -388,8 +455,8 @@ private final class CardSlotView: UIControl {
     }
 
     func setPendingState() {
-        backContainer.alpha = 0.75
-        backSymbolLabel.text = "⏳"
+        backContainer.alpha = 0.72
+        backNumberLabel.text = "⏳"
     }
 
     func reveal(item: FlippedCardItem, dimmed: Bool) {

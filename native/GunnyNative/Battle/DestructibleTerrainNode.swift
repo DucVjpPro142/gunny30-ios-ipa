@@ -17,6 +17,7 @@ final class DestructibleTerrainNode: SKNode {
     private var deadPixels: [UInt8]?
     private var deadWidth: Int = 0
     private var deadHeight: Int = 0
+    private(set) var tileMask: TerrainTileMask?
 
     var onTerrainModified: (() -> Void)?
 
@@ -79,6 +80,7 @@ final class DestructibleTerrainNode: SKNode {
         } else {
             foreContext = nil
             forePixels = nil
+            tileMask = nil
         }
 
         group.notify(queue: .main) { [weak self] in
@@ -145,6 +147,7 @@ final class DestructibleTerrainNode: SKNode {
         ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         foreContext = ctx
+        tileMask = TerrainTileMask(cgImage: cg)
         refreshForeTexture()
         backSprite.size = CGSize(width: worldWidth, height: worldHeight)
     }
@@ -254,6 +257,12 @@ final class DestructibleTerrainNode: SKNode {
                 ctx.fillEllipse(in: CGRect(x: gunnyX - r, y: qY - r, width: r * 2, height: r * 2))
             }
             ctx.restoreGState()
+            self.tileMask?.dig(
+                cx: Int(gunnyX.rounded()),
+                cy: Int(gunnyY.rounded()),
+                craterImage: craterImg,
+                fallbackRadius: Int(fallbackRadius.rounded())
+            )
             self.refreshForeTexture()
             if Thread.isMainThread {
                 self.onTerrainModified?()
@@ -262,6 +271,12 @@ final class DestructibleTerrainNode: SKNode {
                     self?.onTerrainModified?()
                 }
             }
+        }
+
+        if PakArchive.shared.isLoaded {
+            let bitmaps = AssetManager.shared.craterBitmaps(craterId: craterId)
+            applyMask(bitmaps.crater, bitmaps.brink)
+            return
         }
 
         if craterId > 0 {

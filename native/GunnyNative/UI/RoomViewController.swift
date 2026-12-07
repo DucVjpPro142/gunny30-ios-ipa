@@ -1,10 +1,10 @@
 import UIKit
 
 final class RoomViewController: UIViewController {
-    private let bgImageView = UIImageView()
+    private let stageContainer = FlashStageContainerView()
     private let roomTitleLabel = UILabel()
     private let mapPreviewImage = UIImageView()
-    private let mapNameButton = GunnyTheme.makeActionButton(title: "🗺 Bản đồ: Ngẫu nhiên", bg: GunnyTheme.cardBg, fontSize: 13)
+    private let mapNameButton = GunnyTheme.makeActionButton(title: "🗺 Bản đồ: Ngẫu nhiên", bg: GunnyTheme.cardBg, fontSize: 12.5)
     private let timeSeg = UISegmentedControl(items: ["7s", "10s", "15s"])
 
     // PVE Controls
@@ -17,11 +17,20 @@ final class RoomViewController: UIViewController {
     private var dropIconViews: [UIImageView] = []
     private let ticketHintLabel = UILabel()
 
-    private let startButton = GunnyTheme.makeActionButton(title: "⚔️ BẮT ĐẦU TRẬN", bg: GunnyTheme.amber, fontSize: 17)
+    private let startButton = FlashSpriteButton(normalKey: "room/room.view.roomview.startbtnasset_f0.png", highlightKey: "room/room.view.roomview.startbtnasset_f1.png")
+    private let searchingBadgeLabel = UILabel()
+    private let bottomHintLabel = UILabel()
+    private let quickBotRow = UIStackView()
 
     private var slotCards: [UIView] = []
+    private var slotBgImages: [UIImageView] = []
     private var slotAvatars: [ChibiAvatarView] = []
+    private var slotHostBadges: [UIImageView] = []
+    private var slotReadyBadges: [UIImageView] = []
     private var slotLabels: [UILabel] = []
+
+    private var vsLoadingOverlay: VsLoadingOverlayView?
+    private var isLaunchingMatch = false
 
     private var currentPreviewToken: String = ""
     private var currentDropsToken: String = ""
@@ -44,155 +53,234 @@ final class RoomViewController: UIViewController {
     }
 
     private func buildUI() {
-        let safe = view.safeAreaLayoutGuide
+        stageContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stageContainer)
+        NSLayoutConstraint.activate([
+            stageContainer.topAnchor.constraint(equalTo: view.topAnchor),
+            stageContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stageContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stageContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
 
-        bgImageView.translatesAutoresizingMaskIntoConstraints = false
-        bgImageView.contentMode = .scaleAspectFill
-        bgImageView.clipsToBounds = true
-        bgImageView.image = AssetManager.shared.bundledUIImage(named: "consortia")
-            ?? AssetManager.shared.bundledUIImage(named: "active")
-        view.addSubview(bgImageView)
+        let bgImg = AssetManager.shared.swfImage("roomlist/asset.dungeonlist.dungeonlistbg.jpg")
+            ?? AssetManager.shared.swfImage("hall/raw_12.jpg")
+            ?? AssetManager.shared.bundledUIImage(named: "consortia")
+        stageContainer.backdropView.image = bgImg
+        stageContainer.backdropTintView.backgroundColor = UIColor(red: 0.10, green: 0.06, blue: 0.03, alpha: 0.68)
 
-        let bgOverlay = UIView()
-        bgOverlay.translatesAutoresizingMaskIntoConstraints = false
-        bgOverlay.backgroundColor = UIColor(red: 0.08, green: 0.04, blue: 0.02, alpha: 0.78)
-        view.addSubview(bgOverlay)
+        let stage = stageContainer.stageView
+        let stageBg = UIImageView(frame: CGRect(x: 0, y: 0, width: 1000, height: 600))
+        stageBg.image = bgImg
+        stageBg.contentMode = .scaleAspectFill
+        stageBg.alpha = 0.24
+        stageBg.isUserInteractionEnabled = false
+        stage.addSubview(stageBg)
 
-        let header = GunnyTheme.makePanel(corner: 14, borderGold: true)
-        view.addSubview(header)
+        let warmTint = UIView(frame: CGRect(x: 0, y: 0, width: 1000, height: 600))
+        warmTint.backgroundColor = UIColor(red: 0.14, green: 0.08, blue: 0.04, alpha: 0.80)
+        warmTint.isUserInteractionEnabled = false
+        stage.addSubview(warmTint)
+
+        // Header trái (x: 16, y: 12, w: 620, h: 42)
+        let header = UIView(frame: CGRect(x: 16, y: 12, width: 620, height: 42))
+        header.backgroundColor = GunnyTheme.panelBg
+        header.layer.cornerRadius = 12
+        header.layer.borderWidth = 1.4
+        header.layer.borderColor = GunnyTheme.gold.withAlphaComponent(0.75).cgColor
+        stage.addSubview(header)
 
         let backBtn = GunnyTheme.makeActionButton(title: "◀ Rời Phòng", bg: GunnyTheme.crimson, fontSize: 12)
-        backBtn.contentEdgeInsets = UIEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
+        backBtn.translatesAutoresizingMaskIntoConstraints = true
+        backBtn.frame = CGRect(x: 6, y: 5, width: 96, height: 32)
+        backBtn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
         backBtn.addTarget(self, action: #selector(tapLeaveRoom), for: .touchUpInside)
-        backBtn.setContentHuggingPriority(.required, for: .horizontal)
-        backBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        header.addSubview(backBtn)
 
-        roomTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        roomTitleLabel.font = .systemFont(ofSize: 15, weight: .black)
+        roomTitleLabel.frame = CGRect(x: 110, y: 4, width: 230, height: 34)
+        roomTitleLabel.font = .systemFont(ofSize: 14, weight: .black)
         roomTitleLabel.textColor = GunnyTheme.gold
         roomTitleLabel.adjustsFontSizeToFitWidth = true
         roomTitleLabel.minimumScaleFactor = 0.72
+        header.addSubview(roomTitleLabel)
 
-        let shopBtn = GunnyTheme.makeActionButton(title: "🛒 Shop", bg: GunnyTheme.amber, fontSize: 12)
+        let shopBtn = GunnyTheme.makeActionButton(title: "🛒 Shop", bg: GunnyTheme.amber, fontSize: 11.5)
         shopBtn.addTarget(self, action: #selector(tapOpenShop), for: .touchUpInside)
 
-        let forgeBtn = GunnyTheme.makeActionButton(title: "⚒ Rèn", bg: UIColor(red: 0.56, green: 0.28, blue: 0.12, alpha: 1.0), fontSize: 12)
+        let forgeBtn = GunnyTheme.makeActionButton(title: "⚒ Rèn", bg: UIColor(red: 0.56, green: 0.28, blue: 0.12, alpha: 1.0), fontSize: 11.5)
         forgeBtn.addTarget(self, action: #selector(tapOpenForge), for: .touchUpInside)
 
-        let bagBtn = GunnyTheme.makeActionButton(title: "🎒 Đổi Đồ", bg: GunnyTheme.sky, fontSize: 12)
+        let bagBtn = GunnyTheme.makeActionButton(title: "🎒 Đổi Đồ", bg: GunnyTheme.sky, fontSize: 11.5)
         bagBtn.addTarget(self, action: #selector(tapOpenBag), for: .touchUpInside)
 
-        let botBtn = GunnyTheme.makeActionButton(title: "🤖 Chỉnh Bot", bg: UIColor(red: 0.45, green: 0.22, blue: 0.56, alpha: 1.0), fontSize: 12)
+        let botBtn = GunnyTheme.makeActionButton(title: "🤖 Bot", bg: UIColor(red: 0.45, green: 0.22, blue: 0.56, alpha: 1.0), fontSize: 11.5)
         botBtn.isHidden = !(GameSession.shared.endpoint?.isHostAuthorized ?? false)
         botBtn.addTarget(self, action: #selector(tapOpenBotTool), for: .touchUpInside)
 
         for b in [shopBtn, forgeBtn, bagBtn, botBtn] {
-            b.contentEdgeInsets = UIEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
-            b.setContentHuggingPriority(.required, for: .horizontal)
-            b.setContentCompressionResistancePriority(.required, for: .horizontal)
+            b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
         }
 
         let headerRightStack = UIStackView(arrangedSubviews: [shopBtn, forgeBtn, bagBtn, botBtn])
-        headerRightStack.translatesAutoresizingMaskIntoConstraints = false
+        headerRightStack.translatesAutoresizingMaskIntoConstraints = true
+        headerRightStack.frame = CGRect(x: 344, y: 5, width: 270, height: 32)
         headerRightStack.axis = .horizontal
-        headerRightStack.spacing = 6
-
-        header.addSubview(backBtn)
-        header.addSubview(roomTitleLabel)
+        headerRightStack.spacing = 5
+        headerRightStack.distribution = .fillEqually
         header.addSubview(headerRightStack)
 
-        // 8 Player Slots Grid (2 rows x 4 columns)
-        let slotsPanel = GunnyTheme.makePanel(corner: 16, borderGold: false)
-        view.addSubview(slotsPanel)
-
-        let rowsStack = UIStackView()
-        rowsStack.translatesAutoresizingMaskIntoConstraints = false
-        rowsStack.axis = .vertical
-        rowsStack.distribution = .fillEqually
-        rowsStack.spacing = 8
-        slotsPanel.addSubview(rowsStack)
+        // Khu Trái (x: 16..636): 8 Bục Đứng room.swf (4 cột x 2 hàng, mỗi bục 148x188)
+        let hostBadgeImg = AssetManager.shared.swfImage("room/asset.room.view.roomplayeritemhostasset.png")
+        let readyBadgeImg = AssetManager.shared.swfImage("room/asset.room.view.roomplayeritemreadyiconasset.png")
 
         for r in 0..<2 {
-            let row = UIStackView()
-            row.axis = .horizontal
-            row.distribution = .fillEqually
-            row.spacing = 8
             for c in 0..<4 {
                 let idx = r * 4 + c
-                let card = UIView()
-                card.backgroundColor = GunnyTheme.cardBg.withAlphaComponent(0.88)
-                card.layer.cornerRadius = 12
-                card.layer.borderWidth = 1.2
-                card.layer.borderColor = GunnyTheme.woodBorder.cgColor
+                let x = 16 + CGFloat(c) * 157.0
+                let y = 66 + CGFloat(r) * 198.0
+                let card = UIView(frame: CGRect(x: x, y: y, width: 148, height: 188))
                 card.tag = idx
-                let tap = UITapGestureRecognizer(target: self, action: #selector(tapSlotCard(_:)))
-                card.addGestureRecognizer(tap)
+                card.clipsToBounds = true
+                card.layer.cornerRadius = 10
+                card.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapSlotCard(_:))))
+                stage.addSubview(card)
+
+                let bgIv = UIImageView(frame: card.bounds)
+                bgIv.contentMode = .scaleToFill
+                bgIv.isUserInteractionEnabled = false
+                card.addSubview(bgIv)
 
                 let av = ChibiAvatarView()
+                av.translatesAutoresizingMaskIntoConstraints = true
+                av.frame = CGRect(x: 18, y: 26, width: 112, height: 112)
                 av.isHidden = true
+                av.isUserInteractionEnabled = false
                 card.addSubview(av)
 
-                let lbl = UILabel()
-                lbl.translatesAutoresizingMaskIntoConstraints = false
-                lbl.font = .systemFont(ofSize: 11, weight: .bold)
+                let hostIv = UIImageView(frame: CGRect(x: 6, y: 5, width: 78, height: 20))
+                hostIv.image = hostBadgeImg
+                hostIv.contentMode = .scaleAspectFit
+                hostIv.isHidden = true
+                hostIv.isUserInteractionEnabled = false
+                card.addSubview(hostIv)
+
+                let readyIv = UIImageView(frame: CGRect(x: 92, y: 6, width: 48, height: 48))
+                readyIv.image = readyBadgeImg
+                readyIv.contentMode = .scaleAspectFit
+                readyIv.isHidden = true
+                readyIv.isUserInteractionEnabled = false
+                card.addSubview(readyIv)
+
+                let lbl = UILabel(frame: CGRect(x: 6, y: 140, width: 136, height: 42))
+                lbl.font = .systemFont(ofSize: 11, weight: .black)
                 lbl.textColor = .white
                 lbl.textAlignment = .center
                 lbl.numberOfLines = 2
+                lbl.adjustsFontSizeToFitWidth = true
+                lbl.minimumScaleFactor = 0.72
+                lbl.layer.shadowColor = UIColor.black.cgColor
+                lbl.layer.shadowOpacity = 0.95
+                lbl.layer.shadowRadius = 2
+                lbl.layer.shadowOffset = CGSize(width: 0, height: 1)
+                lbl.isUserInteractionEnabled = false
                 card.addSubview(lbl)
 
-                NSLayoutConstraint.activate([
-                    av.topAnchor.constraint(equalTo: card.topAnchor, constant: 4),
-                    av.centerXAnchor.constraint(equalTo: card.centerXAnchor),
-                    av.widthAnchor.constraint(equalTo: card.widthAnchor, multiplier: 0.82),
-                    av.bottomAnchor.constraint(equalTo: lbl.topAnchor, constant: -2),
-
-                    lbl.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 4),
-                    lbl.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -4),
-                    lbl.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -6)
-                ])
-
                 slotCards.append(card)
+                slotBgImages.append(bgIv)
                 slotAvatars.append(av)
+                slotHostBadges.append(hostIv)
+                slotReadyBadges.append(readyIv)
                 slotLabels.append(lbl)
-                row.addArrangedSubview(card)
             }
-            rowsStack.addArrangedSubview(row)
         }
 
-        // Right Setup Sidebar
-        let rightPanel = GunnyTheme.makePanel(corner: 16, borderGold: false)
-        view.addSubview(rightPanel)
+        // Khay gợi ý & nút thêm Bot nhanh phía dưới 8 bục (x: 16, y: 468, w: 620, h: 114)
+        let footerBox = UIView(frame: CGRect(x: 16, y: 468, width: 620, height: 114))
+        footerBox.backgroundColor = GunnyTheme.panelBg.withAlphaComponent(0.92)
+        footerBox.layer.cornerRadius = 12
+        footerBox.layer.borderWidth = 1.2
+        footerBox.layer.borderColor = GunnyTheme.woodBorder.cgColor
+        stage.addSubview(footerBox)
 
-        mapPreviewImage.translatesAutoresizingMaskIntoConstraints = false
+        bottomHintLabel.frame = CGRect(x: 12, y: 8, width: 596, height: 44)
+        bottomHintLabel.font = .systemFont(ofSize: 12, weight: .bold)
+        bottomHintLabel.textColor = GunnyTheme.textMuted
+        bottomHintLabel.numberOfLines = 2
+        bottomHintLabel.textAlignment = .center
+        footerBox.addSubview(bottomHintLabel)
+
+        let addEnemyBotBtn = GunnyTheme.makeActionButton(title: "🤖 +1 Bot Đỏ (Thường)", bg: GunnyTheme.crimson, fontSize: 12)
+        addEnemyBotBtn.addTarget(self, action: #selector(tapQuickAddEnemyBot), for: .touchUpInside)
+
+        let addAllyBotBtn = GunnyTheme.makeActionButton(title: "🤝 +1 Bot Xanh (Đồng đội)", bg: GunnyTheme.sky, fontSize: 12)
+        addAllyBotBtn.addTarget(self, action: #selector(tapQuickAddAllyBot), for: .touchUpInside)
+
+        let clearBotsBtn = GunnyTheme.makeActionButton(title: "🧹 Xoá Hết Bot", bg: GunnyTheme.woodWarm, fontSize: 12)
+        clearBotsBtn.addTarget(self, action: #selector(tapQuickClearBots), for: .touchUpInside)
+
+        quickBotRow.translatesAutoresizingMaskIntoConstraints = true
+        quickBotRow.frame = CGRect(x: 12, y: 60, width: 596, height: 40)
+        quickBotRow.axis = .horizontal
+        quickBotRow.spacing = 8
+        quickBotRow.distribution = .fillEqually
+        quickBotRow.addArrangedSubview(addEnemyBotBtn)
+        quickBotRow.addArrangedSubview(addAllyBotBtn)
+        quickBotRow.addArrangedSubview(clearBotsBtn)
+        footerBox.addSubview(quickBotRow)
+
+        // Khu Phải (x: 646..988): Bảng Bản Đồ & Chế Độ (343x544) + Nút BẮT ĐẦU khổng lồ
+        let rightPanel = UIView(frame: CGRect(x: 646, y: 18, width: 342, height: 564))
+        stage.addSubview(rightPanel)
+
+        let rightBg = UIImageView(frame: rightPanel.bounds)
+        rightBg.contentMode = .scaleToFill
+        if let infoImg = AssetManager.shared.swfImage("room/asset.room.view.bigmapinfopanel.mathroombigmapinfopanelbgasset.png") {
+            rightBg.image = infoImg
+        } else {
+            rightBg.backgroundColor = GunnyTheme.panelBg
+            rightBg.layer.cornerRadius = 16
+            rightBg.layer.borderWidth = 1.5
+            rightBg.layer.borderColor = GunnyTheme.gold.cgColor
+        }
+        rightBg.isUserInteractionEnabled = false
+        rightPanel.addSubview(rightBg)
+
+        mapPreviewImage.frame = CGRect(x: 24, y: 34, width: 294, height: 146)
         mapPreviewImage.contentMode = .scaleAspectFill
         mapPreviewImage.backgroundColor = UIColor(red: 0.08, green: 0.04, blue: 0.02, alpha: 0.90)
         mapPreviewImage.layer.cornerRadius = 10
-        mapPreviewImage.layer.borderWidth = 1
-        mapPreviewImage.layer.borderColor = GunnyTheme.woodBorder.cgColor
+        mapPreviewImage.layer.borderWidth = 1.4
+        mapPreviewImage.layer.borderColor = GunnyTheme.gold.withAlphaComponent(0.65).cgColor
         mapPreviewImage.clipsToBounds = true
+        rightPanel.addSubview(mapPreviewImage)
 
-        mapNameButton.contentEdgeInsets = UIEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
+        mapNameButton.translatesAutoresizingMaskIntoConstraints = true
+        mapNameButton.frame = CGRect(x: 24, y: 190, width: 294, height: 36)
+        mapNameButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
         mapNameButton.titleLabel?.adjustsFontSizeToFitWidth = true
         mapNameButton.titleLabel?.minimumScaleFactor = 0.72
         mapNameButton.addTarget(self, action: #selector(tapSelectMapOrDungeon), for: .touchUpInside)
+        rightPanel.addSubview(mapNameButton)
 
-        timeSeg.translatesAutoresizingMaskIntoConstraints = false
+        timeSeg.translatesAutoresizingMaskIntoConstraints = true
+        timeSeg.frame = CGRect(x: 24, y: 236, width: 294, height: 34)
         timeSeg.selectedSegmentIndex = 1
         timeSeg.backgroundColor = GunnyTheme.cardBg
         timeSeg.selectedSegmentTintColor = GunnyTheme.amber
         timeSeg.setTitleTextAttributes([.foregroundColor: UIColor.white, .font: UIFont.systemFont(ofSize: 13, weight: .bold)], for: .normal)
         timeSeg.addTarget(self, action: #selector(onTimeChanged), for: .valueChanged)
+        rightPanel.addSubview(timeSeg)
 
-        // PVE Difficulty Buttons
-        difficultyStack.translatesAutoresizingMaskIntoConstraints = false
+        // PVE Controls bên phải
+        difficultyStack.translatesAutoresizingMaskIntoConstraints = true
+        difficultyStack.frame = CGRect(x: 24, y: 236, width: 294, height: 32)
         difficultyStack.axis = .horizontal
         difficultyStack.distribution = .fillEqually
         difficultyStack.spacing = 4
         difficultyStack.isHidden = true
+        rightPanel.addSubview(difficultyStack)
 
         for (idx, name) in difficultyNames.enumerated() {
             let btn = UIButton(type: .system)
-            btn.translatesAutoresizingMaskIntoConstraints = false
             btn.tag = idx
             btn.setTitle(name, for: .normal)
             btn.setTitleColor(.white, for: .normal)
@@ -208,156 +296,73 @@ final class RoomViewController: UIViewController {
             difficultyStack.addArrangedSubview(btn)
         }
 
-        // PVE Boss Drops Box
-        dropsBox.translatesAutoresizingMaskIntoConstraints = false
+        dropsBox.frame = CGRect(x: 24, y: 276, width: 294, height: 74)
         dropsBox.backgroundColor = UIColor(red: 0.11, green: 0.06, blue: 0.03, alpha: 0.85)
         dropsBox.layer.cornerRadius = 10
         dropsBox.layer.borderWidth = 1
         dropsBox.layer.borderColor = GunnyTheme.woodBorder.cgColor
         dropsBox.isHidden = true
+        rightPanel.addSubview(dropsBox)
 
-        dropsTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        dropsTitleLabel.frame = CGRect(x: 8, y: 5, width: 278, height: 16)
         dropsTitleLabel.text = "🎁 Vật phẩm Boss rơi"
         dropsTitleLabel.font = .systemFont(ofSize: 11, weight: .heavy)
         dropsTitleLabel.textColor = GunnyTheme.gold
+        dropsBox.addSubview(dropsTitleLabel)
 
-        dropsIconsStack.translatesAutoresizingMaskIntoConstraints = false
+        dropsIconsStack.translatesAutoresizingMaskIntoConstraints = true
+        dropsIconsStack.frame = CGRect(x: 8, y: 26, width: 278, height: 38)
         dropsIconsStack.axis = .horizontal
-        dropsIconsStack.spacing = 5
+        dropsIconsStack.spacing = 6
         dropsIconsStack.alignment = .center
-        dropsIconsStack.distribution = .fill
+        dropsBox.addSubview(dropsIconsStack)
 
         for _ in 0..<6 {
             let iv = UIImageView()
-            iv.translatesAutoresizingMaskIntoConstraints = false
             iv.contentMode = .scaleAspectFit
             iv.backgroundColor = GunnyTheme.cardBg
             iv.layer.cornerRadius = 6
             iv.layer.borderWidth = 1
             iv.layer.borderColor = GunnyTheme.woodBorder.cgColor
             iv.clipsToBounds = true
-            NSLayoutConstraint.activate([
-                iv.widthAnchor.constraint(equalToConstant: 34),
-                iv.heightAnchor.constraint(equalToConstant: 34)
-            ])
+            iv.widthAnchor.constraint(equalToConstant: 36).isActive = true
+            iv.heightAnchor.constraint(equalToConstant: 36).isActive = true
             dropIconViews.append(iv)
             dropsIconsStack.addArrangedSubview(iv)
         }
 
-        dropsEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        dropsEmptyLabel.frame = CGRect(x: 8, y: 30, width: 278, height: 24)
         dropsEmptyLabel.text = "Chọn ải để xem phần thưởng rơi"
         dropsEmptyLabel.font = .systemFont(ofSize: 10, weight: .medium)
         dropsEmptyLabel.textColor = GunnyTheme.textMuted
         dropsEmptyLabel.isHidden = true
+        dropsBox.addSubview(dropsEmptyLabel)
 
-        ticketHintLabel.translatesAutoresizingMaskIntoConstraints = false
+        ticketHintLabel.frame = CGRect(x: 24, y: 354, width: 294, height: 28)
         ticketHintLabel.text = "🎟 Yêu cầu chủ phòng có Vé Đấu Trường Dũng Sĩ"
         ticketHintLabel.font = .systemFont(ofSize: 10, weight: .bold)
         ticketHintLabel.textColor = GunnyTheme.amber
         ticketHintLabel.numberOfLines = 2
         ticketHintLabel.isHidden = true
+        rightPanel.addSubview(ticketHintLabel)
 
-        dropsBox.addSubview(dropsTitleLabel)
-        dropsBox.addSubview(dropsIconsStack)
-        dropsBox.addSubview(dropsEmptyLabel)
-
+        // Nút BẮT ĐẦU / SẴN SÀNG gốc room.swf (100x119 -> scale 1.15x cho dễ bấm)
+        startButton.frame = CGRect(x: 112, y: 414, width: 118, height: 136)
         startButton.addTarget(self, action: #selector(tapStartOrCancel), for: .touchUpInside)
+        rightPanel.addSubview(startButton)
 
-        for v in [mapPreviewImage, mapNameButton, timeSeg, difficultyStack, dropsBox, ticketHintLabel, startButton] {
-            rightPanel.addSubview(v)
-        }
-
-        let previewHeightPref = mapPreviewImage.heightAnchor.constraint(equalTo: rightPanel.heightAnchor, multiplier: 0.30)
-        previewHeightPref.priority = .defaultHigh
-
-        NSLayoutConstraint.activate([
-            bgImageView.topAnchor.constraint(equalTo: view.topAnchor),
-            bgImageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bgImageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bgImageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            bgOverlay.topAnchor.constraint(equalTo: view.topAnchor),
-            bgOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bgOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bgOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            header.topAnchor.constraint(equalTo: safe.topAnchor, constant: 6),
-            header.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 10),
-            header.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -10),
-            header.heightAnchor.constraint(equalToConstant: 44),
-
-            backBtn.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8),
-            backBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            roomTitleLabel.leadingAnchor.constraint(equalTo: backBtn.trailingAnchor, constant: 10),
-            roomTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerRightStack.leadingAnchor, constant: -8),
-            roomTitleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            headerRightStack.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
-            headerRightStack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            rightPanel.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
-            rightPanel.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            rightPanel.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -8),
-            rightPanel.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.30),
-
-            slotsPanel.topAnchor.constraint(equalTo: rightPanel.topAnchor),
-            slotsPanel.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            slotsPanel.trailingAnchor.constraint(equalTo: rightPanel.leadingAnchor, constant: -8),
-            slotsPanel.bottomAnchor.constraint(equalTo: rightPanel.bottomAnchor),
-
-            rowsStack.topAnchor.constraint(equalTo: slotsPanel.topAnchor, constant: 10),
-            rowsStack.leadingAnchor.constraint(equalTo: slotsPanel.leadingAnchor, constant: 10),
-            rowsStack.trailingAnchor.constraint(equalTo: slotsPanel.trailingAnchor, constant: -10),
-            rowsStack.bottomAnchor.constraint(equalTo: slotsPanel.bottomAnchor, constant: -10),
-
-            mapPreviewImage.topAnchor.constraint(equalTo: rightPanel.topAnchor, constant: 10),
-            mapPreviewImage.leadingAnchor.constraint(equalTo: rightPanel.leadingAnchor, constant: 10),
-            mapPreviewImage.trailingAnchor.constraint(equalTo: rightPanel.trailingAnchor, constant: -10),
-            previewHeightPref,
-            mapPreviewImage.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
-
-            mapNameButton.topAnchor.constraint(equalTo: mapPreviewImage.bottomAnchor, constant: 8),
-            mapNameButton.leadingAnchor.constraint(equalTo: mapPreviewImage.leadingAnchor),
-            mapNameButton.trailingAnchor.constraint(equalTo: mapPreviewImage.trailingAnchor),
-
-            timeSeg.topAnchor.constraint(equalTo: mapNameButton.bottomAnchor, constant: 8),
-            timeSeg.leadingAnchor.constraint(equalTo: mapPreviewImage.leadingAnchor),
-            timeSeg.trailingAnchor.constraint(equalTo: mapPreviewImage.trailingAnchor),
-            timeSeg.heightAnchor.constraint(equalToConstant: 32),
-
-            difficultyStack.topAnchor.constraint(equalTo: mapNameButton.bottomAnchor, constant: 8),
-            difficultyStack.leadingAnchor.constraint(equalTo: mapPreviewImage.leadingAnchor),
-            difficultyStack.trailingAnchor.constraint(equalTo: mapPreviewImage.trailingAnchor),
-            difficultyStack.heightAnchor.constraint(equalToConstant: 32),
-
-            dropsBox.topAnchor.constraint(equalTo: difficultyStack.bottomAnchor, constant: 8),
-            dropsBox.leadingAnchor.constraint(equalTo: mapPreviewImage.leadingAnchor),
-            dropsBox.trailingAnchor.constraint(equalTo: mapPreviewImage.trailingAnchor),
-
-            dropsTitleLabel.topAnchor.constraint(equalTo: dropsBox.topAnchor, constant: 6),
-            dropsTitleLabel.leadingAnchor.constraint(equalTo: dropsBox.leadingAnchor, constant: 8),
-            dropsTitleLabel.trailingAnchor.constraint(equalTo: dropsBox.trailingAnchor, constant: -8),
-
-            dropsIconsStack.topAnchor.constraint(equalTo: dropsTitleLabel.bottomAnchor, constant: 5),
-            dropsIconsStack.leadingAnchor.constraint(equalTo: dropsBox.leadingAnchor, constant: 8),
-            dropsIconsStack.trailingAnchor.constraint(lessThanOrEqualTo: dropsBox.trailingAnchor, constant: -8),
-            dropsIconsStack.bottomAnchor.constraint(equalTo: dropsBox.bottomAnchor, constant: -7),
-
-            dropsEmptyLabel.centerYAnchor.constraint(equalTo: dropsIconsStack.centerYAnchor),
-            dropsEmptyLabel.leadingAnchor.constraint(equalTo: dropsBox.leadingAnchor, constant: 8),
-            dropsEmptyLabel.trailingAnchor.constraint(equalTo: dropsBox.trailingAnchor, constant: -8),
-
-            ticketHintLabel.topAnchor.constraint(equalTo: dropsBox.bottomAnchor, constant: 4),
-            ticketHintLabel.leadingAnchor.constraint(equalTo: mapPreviewImage.leadingAnchor),
-            ticketHintLabel.trailingAnchor.constraint(equalTo: mapPreviewImage.trailingAnchor),
-            ticketHintLabel.bottomAnchor.constraint(lessThanOrEqualTo: startButton.topAnchor, constant: -6),
-
-            startButton.leadingAnchor.constraint(equalTo: mapPreviewImage.leadingAnchor),
-            startButton.trailingAnchor.constraint(equalTo: mapPreviewImage.trailingAnchor),
-            startButton.bottomAnchor.constraint(equalTo: rightPanel.bottomAnchor, constant: -10),
-            startButton.heightAnchor.constraint(equalToConstant: 46)
-        ])
+        searchingBadgeLabel.frame = CGRect(x: 24, y: 376, width: 294, height: 32)
+        searchingBadgeLabel.backgroundColor = GunnyTheme.crimson.withAlphaComponent(0.95)
+        searchingBadgeLabel.textColor = GunnyTheme.gold
+        searchingBadgeLabel.font = .systemFont(ofSize: 12, weight: .black)
+        searchingBadgeLabel.textAlignment = .center
+        searchingBadgeLabel.text = "⏳ ĐANG GHÉP TRẬN — CHẠM BẮT ĐẦU ĐỂ HUỶ"
+        searchingBadgeLabel.layer.cornerRadius = 8
+        searchingBadgeLabel.layer.borderWidth = 1.2
+        searchingBadgeLabel.layer.borderColor = GunnyTheme.gold.cgColor
+        searchingBadgeLabel.clipsToBounds = true
+        searchingBadgeLabel.isHidden = true
+        rightPanel.addSubview(searchingBadgeLabel)
     }
 
     private func refreshRoomUI() {
@@ -366,11 +371,16 @@ final class RoomViewController: UIViewController {
 
         let isDungeon = (room.type == 4)
         if isDungeon {
-            roomTitleLabel.text = "Phòng #\(room.id) • 🌋 Ải Viễn Chinh"
+            roomTitleLabel.text = "Phòng #\(room.id) • 🌋 Viễn Chinh"
         } else {
-            let modeStr = room.type == 1 ? "Khiêu Chiến PvP" : "Thi Đấu / Gặp Bot"
+            let modeStr = gs.isOfflineMode ? "Đấu Bot Offline" : (room.type == 1 ? "Khiêu Chiến PvP" : "Thi Đấu / Gặp Bot")
             roomTitleLabel.text = "Phòng #\(room.id) • \(modeStr)"
         }
+
+        quickBotRow.isHidden = !gs.isOfflineMode || isDungeon
+        bottomHintLabel.text = gs.isOfflineMode
+            ? "💡 Chạm vào bất kỳ bục trống/Bot #2..#8 nào để Thêm Bot (4 bậc: Tân Thủ/Thường/Cao Thủ/Huyền Thoại), Đuổi hoặc Đóng ô!"
+            : "💡 Chạm vào ô trống #2..#8 để Đóng/Mở vị trí chờ người chơi hoặc Bot ghép trận."
 
         timeSeg.isHidden = isDungeon
         difficultyStack.isHidden = !isDungeon
@@ -400,7 +410,6 @@ final class RoomViewController: UIViewController {
                 }
             }
 
-            // Difficulty buttons
             for (lv, btn) in diffButtons.enumerated() {
                 let name = difficultyNames[lv]
                 if let pve = pve {
@@ -420,7 +429,6 @@ final class RoomViewController: UIViewController {
                 }
             }
 
-            // Drops preview
             let dropIds = Array((pve?.drops(for: room.hardLevel) ?? []).prefix(6))
             let dropsToken = "\(room.mapId)|\(room.hardLevel)|\(dropIds.map(String.init).joined(separator: ","))"
             if currentDropsToken != dropsToken {
@@ -459,10 +467,10 @@ final class RoomViewController: UIViewController {
                 if room.mapId > 0 {
                     AssetManager.shared.loadImage(relativePath: "/resource/v1.1/image/map/\(room.mapId)/back.jpg") { [weak self] img in
                         guard let self = self, self.currentPreviewToken == previewToken else { return }
-                        self.mapPreviewImage.image = img
+                        self.mapPreviewImage.image = img ?? AssetManager.shared.swfImage("hall/raw_12.jpg")
                     }
                 } else {
-                    mapPreviewImage.image = nil
+                    mapPreviewImage.image = AssetManager.shared.swfImage("hall/raw_12.jpg")
                 }
             }
 
@@ -472,40 +480,149 @@ final class RoomViewController: UIViewController {
             }
         }
 
+        // Cập nhật 8 bục đứng
         for idx in 0..<8 {
             if let occupant = gs.roomPlayers.values.first(where: { $0.place == idx }) {
+                let bgKey: String
+                switch occupant.team {
+                case 1: bgKey = "room/asset.room.view.roomplayeritembluebgasset.png"
+                case 2: bgKey = "room/asset.room.view.roomplayeritemredbgasset.png"
+                default: bgKey = "room/asset.room.view.roomplayeritemyellowbgasset.png"
+                }
+                slotBgImages[idx].image = AssetManager.shared.swfImage(bgKey)
                 slotAvatars[idx].isHidden = false
                 slotAvatars[idx].configure(with: occupant.player)
-                let badge = occupant.isHost ? "👑 " : (occupant.isReady ? "✅ " : "⏳ ")
+                slotHostBadges[idx].isHidden = !occupant.isHost
+                slotReadyBadges[idx].isHidden = occupant.isHost || !occupant.isReady
                 slotLabels[idx].textColor = .white
-                slotLabels[idx].text = "\(badge)\(occupant.player.nickName)\nLv.\(occupant.player.grade)"
-                slotCards[idx].layer.borderColor = (occupant.team == 1 ? GunnyTheme.sky : GunnyTheme.crimson).cgColor
+                slotLabels[idx].text = "\(occupant.player.nickName)\nLv.\(occupant.player.grade)"
             } else {
-                slotAvatars[idx].isHidden = true
                 let isOpen = idx < gs.roomPlacesOpen.count ? gs.roomPlacesOpen[idx] : true
-                slotLabels[idx].textColor = isOpen ? GunnyTheme.textMuted : UIColor.gray
-                slotLabels[idx].text = isOpen ? "Ô trống #\(idx + 1)\n(Chạm để Đóng)" : "🔒 Đã đóng\n(Chạm để Mở)"
-                slotCards[idx].layer.borderColor = GunnyTheme.woodBorder.withAlphaComponent(0.6).cgColor
+                let bgKey = isOpen
+                    ? "room/asset.room.view.roomplayeritemwaitbgasset.png"
+                    : "room/asset.room.view.roomplayeritemclosebgasset.png"
+                slotBgImages[idx].image = AssetManager.shared.swfImage(bgKey)
+                slotAvatars[idx].isHidden = true
+                slotHostBadges[idx].isHidden = true
+                slotReadyBadges[idx].isHidden = true
+                slotLabels[idx].textColor = isOpen ? UIColor(white: 0.92, alpha: 0.85) : UIColor(white: 0.65, alpha: 0.75)
+                if isOpen {
+                    slotLabels[idx].text = gs.isOfflineMode ? "Ô #\(idx + 1)\n+ Bot / Đóng" : "Ô trống #\(idx + 1)"
+                } else {
+                    slotLabels[idx].text = "🔒 Đã đóng"
+                }
             }
         }
 
-        if gs.isMatchSearching {
-            startButton.setTitle("⏳ ĐANG GHÉP TRẬN (Huỷ)", for: .normal)
-            startButton.backgroundColor = GunnyTheme.crimson
+        let isSelfHost = gs.roomPlayers.values.first(where: { $0.player.id == gs.selfPlayer.id })?.isHost ?? true
+        if isSelfHost {
+            startButton.updateSpriteKeys(
+                normalKey: "room/room.view.roomview.startbtnasset_f0.png",
+                highlightKey: "room/room.view.roomview.startbtnasset_f1.png"
+            )
         } else {
-            startButton.setTitle("⚔️ BẮT ĐẦU TRẬN", for: .normal)
-            startButton.backgroundColor = GunnyTheme.amber
+            startButton.updateSpriteKeys(
+                normalKey: "room/room.view.roomview.prepbtnasset_f0.png",
+                highlightKey: "room/room.view.roomview.prepbtnasset_f1.png"
+            )
         }
+        searchingBadgeLabel.isHidden = !gs.isMatchSearching
     }
+
+    // MARK: - Slot / Bot Management
 
     @objc private func tapSlotCard(_ gr: UITapGestureRecognizer) {
         guard let idx = gr.view?.tag, idx > 0 else { return }
         let gs = GameSession.shared
-        guard gs.roomPlayers.values.first(where: { $0.place == idx }) == nil else { return }
         GunnySoundManager.shared.playButtonClick()
+
+        if !gs.isOfflineMode {
+            guard gs.roomPlayers.values.first(where: { $0.place == idx }) == nil else { return }
+            let currentlyOpen = idx < gs.roomPlacesOpen.count ? gs.roomPlacesOpen[idx] : true
+            gs.toggleRoomPlace(place: idx, open: !currentlyOpen)
+            return
+        }
+
+        let occupant = gs.roomPlayers.values.first(where: { $0.place == idx })
         let currentlyOpen = idx < gs.roomPlacesOpen.count ? gs.roomPlacesOpen[idx] : true
-        gs.toggleRoomPlace(place: idx, open: !currentlyOpen)
+
+        let sheet = UIAlertController(
+            title: occupant != nil ? "⚙️ Bục #\(idx + 1): \(occupant!.player.nickName)" : "⚙️ Tuỳ Chỉnh Bục #\(idx + 1)",
+            message: "Chọn hành động cho vị trí này",
+            preferredStyle: .actionSheet
+        )
+
+        for diff in OfflineBotDifficulty.allCases {
+            sheet.addAction(UIAlertAction(title: "🤖 Thêm Bot Đỏ • \(diff.title)", style: .default) { _ in
+                GunnySoundManager.shared.playButtonClick()
+                gs.offlineAddBot(atPlace: idx, team: 2, difficulty: diff)
+            })
+        }
+        for diff in OfflineBotDifficulty.allCases {
+            sheet.addAction(UIAlertAction(title: "🤝 Thêm Bot Xanh • \(diff.title)", style: .default) { _ in
+                GunnySoundManager.shared.playButtonClick()
+                gs.offlineAddBot(atPlace: idx, team: 1, difficulty: diff)
+            })
+        }
+
+        if occupant != nil {
+            sheet.addAction(UIAlertAction(title: "🗑 Đuổi Bot", style: .destructive) { _ in
+                GunnySoundManager.shared.playBackClick()
+                gs.offlineRemoveOrToggleSlot(atPlace: idx, open: true)
+            })
+        } else {
+            sheet.addAction(UIAlertAction(title: currentlyOpen ? "🔒 Đóng Ô Này" : "🔓 Mở Ô Này", style: .default) { _ in
+                GunnySoundManager.shared.playButtonClick()
+                gs.offlineRemoveOrToggleSlot(atPlace: idx, open: !currentlyOpen)
+            })
+        }
+
+        sheet.addAction(UIAlertAction(title: "Huỷ", style: .cancel))
+        if let pop = sheet.popoverPresentationController, let source = gr.view {
+            pop.sourceView = source
+            pop.sourceRect = source.bounds
+        }
+        present(sheet, animated: true)
     }
+
+    @objc private func tapQuickAddEnemyBot() {
+        let gs = GameSession.shared
+        guard gs.isOfflineMode else { return }
+        GunnySoundManager.shared.playButtonClick()
+        if let freePlace = (1..<8).first(where: { p in
+            let open = p < gs.roomPlacesOpen.count ? gs.roomPlacesOpen[p] : true
+            return open && !gs.roomPlayers.values.contains(where: { $0.place == p })
+        }) {
+            gs.offlineAddBot(atPlace: freePlace, team: 2, difficulty: .normal)
+        } else {
+            gs.onToastMessage?("Đã đầy 8 vị trí trong phòng!")
+        }
+    }
+
+    @objc private func tapQuickAddAllyBot() {
+        let gs = GameSession.shared
+        guard gs.isOfflineMode else { return }
+        GunnySoundManager.shared.playButtonClick()
+        if let freePlace = (1..<8).first(where: { p in
+            let open = p < gs.roomPlacesOpen.count ? gs.roomPlacesOpen[p] : true
+            return open && !gs.roomPlayers.values.contains(where: { $0.place == p })
+        }) {
+            gs.offlineAddBot(atPlace: freePlace, team: 1, difficulty: .normal)
+        } else {
+            gs.onToastMessage?("Đã đầy 8 vị trí trong phòng!")
+        }
+    }
+
+    @objc private func tapQuickClearBots() {
+        let gs = GameSession.shared
+        guard gs.isOfflineMode else { return }
+        GunnySoundManager.shared.playBackClick()
+        for p in 1..<8 where gs.roomPlayers.values.contains(where: { $0.place == p }) {
+            gs.offlineRemoveOrToggleSlot(atPlace: p, open: true)
+        }
+    }
+
+    // MARK: - Map & Setup
 
     @objc private func tapSelectMapOrDungeon() {
         let gs = GameSession.shared
@@ -517,21 +634,11 @@ final class RoomViewController: UIViewController {
             return
         }
 
-        let sheet = UIAlertController(title: "🗺 Chọn Bản Đồ Chiến Đấu", message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "🎲 Ngẫu nhiên (0)", style: .default) { _ in
-            gs.updateRoomSetup(mapId: 0, roomType: room.type, timeType: room.timeType)
-        })
-        for m in AssetManager.shared.orderedPvPMaps.prefix(18) {
-            sheet.addAction(UIAlertAction(title: "\(m.name) (#\(m.id))", style: .default) { _ in
-                gs.updateRoomSetup(mapId: m.id, roomType: room.type, timeType: room.timeType)
-            })
+        let picker = MapListPickerViewController(currentMapId: room.mapId) { selectedMapId in
+            gs.updateRoomSetup(mapId: selectedMapId, roomType: room.type, timeType: room.timeType)
         }
-        sheet.addAction(UIAlertAction(title: "Đóng", style: .cancel))
-        if let pop = sheet.popoverPresentationController {
-            pop.sourceView = mapNameButton
-            pop.sourceRect = mapNameButton.bounds
-        }
-        present(sheet, animated: true)
+        picker.modalPresentationStyle = .overFullScreen
+        present(picker, animated: true)
     }
 
     private func openDungeonPicker() {
@@ -578,6 +685,7 @@ final class RoomViewController: UIViewController {
     }
 
     @objc private func tapStartOrCancel() {
+        guard !isLaunchingMatch else { return }
         GunnySoundManager.shared.playButtonClick()
         let gs = GameSession.shared
         if gs.isMatchSearching {
@@ -596,7 +704,30 @@ final class RoomViewController: UIViewController {
         }
 
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-        gs.startOrReadyRoom()
+
+        if gs.isOfflineMode {
+            presentVsLoadingAndStart()
+        } else {
+            gs.startOrReadyRoom()
+        }
+    }
+
+    private func presentVsLoadingAndStart() {
+        isLaunchingMatch = true
+        let overlay = VsLoadingOverlayView(slots: Array(GameSession.shared.roomPlayers.values))
+        overlay.frame = stageContainer.stageView.bounds
+        overlay.alpha = 0
+        stageContainer.stageView.addSubview(overlay)
+        vsLoadingOverlay = overlay
+
+        UIView.animate(withDuration: 0.16) {
+            overlay.alpha = 1.0
+        }
+
+        overlay.runProgressAnimation(duration: 0.90) { [weak self] in
+            self?.isLaunchingMatch = false
+            GameSession.shared.startOrReadyRoom()
+        }
     }
 
     @objc private func tapLeaveRoom() {
@@ -626,6 +757,319 @@ final class RoomViewController: UIViewController {
     @objc private func tapOpenBotTool() {
         GunnySoundManager.shared.playButtonClick()
         present(HostBotPanelViewController(), animated: true)
+    }
+}
+
+// MARK: - VS Loading Overlay (1000x600)
+
+private final class VsLoadingOverlayView: UIView {
+    private let progressFill = UIView()
+    private let percentLabel = UILabel()
+    private var displayLink: CADisplayLink?
+    private var startTime: CFTimeInterval = 0
+    private var animDuration: TimeInterval = 0.9
+    private var completionHandler: (() -> Void)?
+
+    init(slots: [RoomPlayerSlot]) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 1000, height: 600))
+        buildUI(slots: slots)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        displayLink?.invalidate()
+    }
+
+    private func buildUI(slots: [RoomPlayerSlot]) {
+        let bgIv = UIImageView(frame: bounds)
+        bgIv.image = AssetManager.shared.swfImage("room/asset.roomloading.bg.jpg")
+            ?? AssetManager.shared.swfImage("hall/raw_12.jpg")
+        bgIv.contentMode = .scaleToFill
+        addSubview(bgIv)
+
+        let modeBanner = UIImageView(frame: CGRect(x: 301, y: 12, width: 398, height: 122))
+        modeBanner.image = AssetManager.shared.swfImage("room/asset.roomloading.gamemode_0.png")
+        modeBanner.contentMode = .scaleAspectFit
+        addSubview(modeBanner)
+
+        let vsImg = UIImageView(frame: CGRect(x: 410, y: 210, width: 180, height: 150))
+        vsImg.image = AssetManager.shared.swfImage("room/asset.roomloading.versusanimation.png")
+        vsImg.contentMode = .scaleAspectFit
+        addSubview(vsImg)
+        if vsImg.image == nil {
+            let fallbackVs = UILabel(frame: vsImg.frame)
+            fallbackVs.text = "VS"
+            fallbackVs.font = .systemFont(ofSize: 64, weight: .black)
+            fallbackVs.textColor = GunnyTheme.gold
+            fallbackVs.textAlignment = .center
+            addSubview(fallbackVs)
+        }
+
+        let team1 = slots.filter { $0.team == 1 }.sorted { $0.place < $1.place }
+        var team2 = slots.filter { $0.team != 1 }.sorted { $0.place < $1.place }
+        if team2.isEmpty {
+            var bot = PlayerProfile()
+            bot.id = -999
+            bot.nickName = "Bot Đối Thủ"
+            bot.grade = max(1, GameSession.shared.selfPlayer.grade)
+            team2.append(RoomPlayerSlot(place: 1, team: 2, isReady: true, isHost: false, player: bot))
+        }
+
+        renderTeamCards(team1, isBlue: true, baseX: 28, dir: 1)
+        renderTeamCards(team2, isBlue: false, baseX: 801, dir: -1)
+
+        // Thanh % ở đáy màn VS Loading
+        let track = UIView(frame: CGRect(x: 200, y: 534, width: 600, height: 24))
+        track.backgroundColor = UIColor(red: 0.08, green: 0.05, blue: 0.03, alpha: 0.90)
+        track.layer.cornerRadius = 12
+        track.layer.borderWidth = 1.6
+        track.layer.borderColor = GunnyTheme.gold.cgColor
+        track.clipsToBounds = true
+        addSubview(track)
+
+        progressFill.frame = CGRect(x: 0, y: 0, width: 0, height: 24)
+        progressFill.backgroundColor = GunnyTheme.amber
+        track.addSubview(progressFill)
+
+        percentLabel.frame = CGRect(x: 200, y: 504, width: 600, height: 26)
+        percentLabel.font = .monospacedDigitSystemFont(ofSize: 16, weight: .black)
+        percentLabel.textColor = GunnyTheme.gold
+        percentLabel.textAlignment = .center
+        percentLabel.text = "ĐANG TẢI TRẬN ĐẤU... 0%"
+        percentLabel.layer.shadowColor = UIColor.black.cgColor
+        percentLabel.layer.shadowOpacity = 0.95
+        percentLabel.layer.shadowRadius = 2
+        percentLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
+        addSubview(percentLabel)
+    }
+
+    private func renderTeamCards(_ list: [RoomPlayerSlot], isBlue: Bool, baseX: CGFloat, dir: CGFloat) {
+        let cardBgImg = AssetManager.shared.swfImage(
+            isBlue ? "room/asset.roomloading.characterbg_blue.png" : "room/asset.roomloading.characterbg_red.png"
+        )
+        let shown = Array(list.prefix(4))
+        for (i, slot) in shown.enumerated() {
+            let col = i % 2
+            let row = i / 2
+            let finalX = isBlue ? (28 + CGFloat(col) * 182) : (801 - CGFloat(col) * 182)
+            let y: CGFloat = shown.count <= 2 ? 186 : (126 + CGFloat(row) * 186)
+
+            let card = UIView(frame: CGRect(x: finalX, y: y, width: 171, height: 180))
+            let bg = UIImageView(frame: card.bounds)
+            bg.image = cardBgImg
+            bg.contentMode = .scaleToFill
+            card.addSubview(bg)
+
+            let av = ChibiAvatarView()
+            av.translatesAutoresizingMaskIntoConstraints = true
+            av.frame = CGRect(x: 26, y: 20, width: 120, height: 112)
+            av.configure(with: slot.player)
+            card.addSubview(av)
+
+            let nameLbl = UILabel(frame: CGRect(x: 8, y: 136, width: 155, height: 34))
+            nameLbl.text = "\(slot.player.nickName)\nLv.\(slot.player.grade)"
+            nameLbl.font = .systemFont(ofSize: 12, weight: .black)
+            nameLbl.textColor = .white
+            nameLbl.textAlignment = .center
+            nameLbl.numberOfLines = 2
+            nameLbl.layer.shadowColor = UIColor.black.cgColor
+            nameLbl.layer.shadowOpacity = 0.95
+            nameLbl.layer.shadowRadius = 2
+            nameLbl.layer.shadowOffset = CGSize(width: 0, height: 1)
+            card.addSubview(nameLbl)
+
+            addSubview(card)
+        }
+    }
+
+    func runProgressAnimation(duration: TimeInterval, completion: @escaping () -> Void) {
+        displayLink?.invalidate()
+        animDuration = max(0.35, duration)
+        completionHandler = completion
+        startTime = CACurrentMediaTime()
+
+        let link = CADisplayLink(target: self, selector: #selector(stepProgress))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    @objc private func stepProgress() {
+        let elapsed = CACurrentMediaTime() - startTime
+        let t = max(0.0, min(1.0, elapsed / animDuration))
+        let pct = Int((t * 100.0).rounded())
+        progressFill.frame.size.width = 600.0 * CGFloat(t)
+        percentLabel.text = "ĐANG TẢI TRẬN ĐẤU... \(pct)%"
+        if t >= 1.0 {
+            displayLink?.invalidate()
+            displayLink = nil
+            let cb = completionHandler
+            completionHandler = nil
+            cb?()
+        }
+    }
+}
+
+// MARK: - MapListPickerViewController (Hỗ trợ tất cả bản đồ trong offline_db / server)
+
+private final class MapListPickerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate {
+    private let currentMapId: Int
+    private let onSelect: (Int) -> Void
+
+    private let searchField = UITextField()
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private var allMaps: [MapMeta] = []
+    private var filteredMaps: [MapMeta] = []
+
+    init(currentMapId: Int, onSelect: @escaping (Int) -> Void) {
+        self.currentMapId = currentMapId
+        self.onSelect = onSelect
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 0.04, green: 0.02, blue: 0.01, alpha: 0.88)
+
+        let pvp = AssetManager.shared.orderedPvPMaps
+        let others = AssetManager.shared.maps.values
+            .filter { m in !pvp.contains(where: { $0.id == m.id }) }
+            .sorted { $0.id < $1.id }
+        allMaps = pvp + others
+        filteredMaps = allMaps
+
+        buildUI()
+    }
+
+    private func buildUI() {
+        let safe = view.safeAreaLayoutGuide
+        let panel = GunnyTheme.makePanel(corner: 18, borderGold: true)
+        view.addSubview(panel)
+
+        let titleLbl = UILabel()
+        titleLbl.translatesAutoresizingMaskIntoConstraints = false
+        titleLbl.text = "🗺 CHỌN BẢN ĐỒ CHIẾN ĐẤU (\(allMaps.count) MAP)"
+        titleLbl.font = .systemFont(ofSize: 16, weight: .black)
+        titleLbl.textColor = GunnyTheme.gold
+
+        let closeBtn = GunnyTheme.makeActionButton(title: "✕ Đóng", bg: GunnyTheme.crimson, fontSize: 12)
+        closeBtn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+        closeBtn.addTarget(self, action: #selector(tapClose), for: .touchUpInside)
+
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        searchField.backgroundColor = UIColor(red: 0.06, green: 0.04, blue: 0.02, alpha: 0.92)
+        searchField.textColor = .white
+        searchField.font = .systemFont(ofSize: 13, weight: .medium)
+        searchField.layer.cornerRadius = 8
+        searchField.layer.borderWidth = 1
+        searchField.layer.borderColor = GunnyTheme.woodBorder.cgColor
+        searchField.attributedPlaceholder = NSAttributedString(
+            string: "🔍 Tìm tên bản đồ hoặc số ID...",
+            attributes: [.foregroundColor: GunnyTheme.textMuted.withAlphaComponent(0.6)]
+        )
+        searchField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 8))
+        searchField.leftViewMode = .always
+        searchField.clearButtonMode = .whileEditing
+        searchField.delegate = self
+        searchField.addTarget(self, action: #selector(onSearchChanged), for: .editingChanged)
+
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        tableView.backgroundColor = UIColor(red: 0.08, green: 0.04, blue: 0.02, alpha: 0.72)
+        tableView.layer.cornerRadius = 12
+        tableView.separatorColor = GunnyTheme.woodBorder.withAlphaComponent(0.35)
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.rowHeight = 46
+
+        panel.addSubview(titleLbl)
+        panel.addSubview(closeBtn)
+        panel.addSubview(searchField)
+        panel.addSubview(tableView)
+
+        NSLayoutConstraint.activate([
+            panel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            panel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            panel.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.78),
+            panel.heightAnchor.constraint(equalTo: safe.heightAnchor, multiplier: 0.88),
+
+            titleLbl.topAnchor.constraint(equalTo: panel.topAnchor, constant: 12),
+            titleLbl.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
+
+            closeBtn.centerYAnchor.constraint(equalTo: titleLbl.centerYAnchor),
+            closeBtn.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -14),
+
+            searchField.topAnchor.constraint(equalTo: titleLbl.bottomAnchor, constant: 10),
+            searchField.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 14),
+            searchField.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -14),
+            searchField.heightAnchor.constraint(equalToConstant: 36),
+
+            tableView.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
+            tableView.leadingAnchor.constraint(equalTo: searchField.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: searchField.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -12)
+        ])
+    }
+
+    @objc private func onSearchChanged() {
+        let q = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty {
+            filteredMaps = allMaps
+        } else {
+            filteredMaps = allMaps.filter { $0.name.lowercased().contains(q) || "\($0.id)".contains(q) }
+        }
+        tableView.reloadData()
+    }
+
+    @objc private func tapClose() {
+        GunnySoundManager.shared.playBackClick()
+        dismiss(animated: true)
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        1 + filteredMaps.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "MapPickCell")
+            ?? UITableViewCell(style: .value1, reuseIdentifier: "MapPickCell")
+        cell.backgroundColor = .clear
+        cell.textLabel?.font = .systemFont(ofSize: 13.5, weight: .bold)
+        cell.detailTextLabel?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
+
+        if indexPath.row == 0 {
+            cell.textLabel?.text = "🎲 Ngẫu nhiên"
+            cell.textLabel?.textColor = GunnyTheme.gold
+            cell.detailTextLabel?.text = currentMapId == 0 ? "✓ Đang chọn" : "#0"
+            cell.detailTextLabel?.textColor = GunnyTheme.emerald
+            return cell
+        }
+
+        let m = filteredMaps[indexPath.row - 1]
+        cell.textLabel?.text = "\(m.name)"
+        cell.textLabel?.textColor = (m.id == currentMapId) ? GunnyTheme.gold : .white
+        cell.detailTextLabel?.text = (m.id == currentMapId) ? "✓ #\(m.id)" : "#\(m.id) • \(m.foreW)x\(m.foreH)"
+        cell.detailTextLabel?.textColor = (m.id == currentMapId) ? GunnyTheme.emerald : GunnyTheme.textMuted
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        GunnySoundManager.shared.playButtonClick()
+        let pickedId = indexPath.row == 0 ? 0 : filteredMaps[indexPath.row - 1].id
+        dismiss(animated: true) { [onSelect] in
+            onSelect(pickedId)
+        }
     }
 }
 

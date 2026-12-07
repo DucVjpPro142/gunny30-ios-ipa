@@ -190,6 +190,12 @@ final class GunnySoundManager {
     }
 
     private func startBgmOnAudioQueue(trackId cleanId: String) {
+        if PakArchive.shared.isLoaded,
+           let bgmData = PakArchive.shared.data(for: "resource/native_v1/bgm/\(cleanId).m4a") {
+            startBgmPlayer(data: bgmData, trackId: cleanId)
+            return
+        }
+
         if let bundled = AssetManager.shared.bundledAudioURL(subDir: "bgm", id: cleanId) {
             startBgmPlayer(url: bundled, trackId: cleanId)
             return
@@ -217,6 +223,25 @@ final class GunnySoundManager {
             if let fallbackURL = AssetManager.shared.bundledAudioURL(subDir: "bgm", id: fallbackId) {
                 startBgmPlayer(url: fallbackURL, trackId: fallbackId)
             }
+        }
+    }
+
+    private func startBgmPlayer(data: Data, trackId: String) {
+        if activeBgmId == trackId, let existing = bgmPlayer, existing.isPlaying {
+            return
+        }
+        bgmPlayer?.stop()
+        do {
+            let player = try AVAudioPlayer(data: data, fileTypeHint: AVFileType.m4a.rawValue)
+            player.numberOfLoops = -1
+            player.volume = currentBgmVolume()
+            player.prepareToPlay()
+            player.play()
+            bgmPlayer = player
+            activeBgmId = trackId
+        } catch {
+            bgmPlayer = nil
+            activeBgmId = nil
         }
     }
 
@@ -284,6 +309,14 @@ final class GunnySoundManager {
         let cleanId = normalizeSoundId(id)
         guard !cleanId.isEmpty, isSfxEnabled else { return }
 
+        if PakArchive.shared.isLoaded,
+           let sfxData = PakArchive.shared.data(for: "resource/native_v1/sfx/\(cleanId).m4a") {
+            audioQueue.async { [weak self] in
+                self?.playSfxData(sfxData, id: cleanId)
+            }
+            return
+        }
+
         if let bundled = AssetManager.shared.bundledAudioURL(subDir: "sfx", id: cleanId) {
             audioQueue.async { [weak self] in
                 self?.playSfxURL(bundled, id: cleanId)
@@ -297,6 +330,38 @@ final class GunnySoundManager {
                 self.playSfxURL(remoteURL, id: cleanId)
             }
         }
+    }
+
+    private func playSfxData(_ data: Data, id: String) {
+        guard isSfxEnabled else { return }
+        var pool = sfxPools[id] ?? []
+        if let idleIndex = pool.firstIndex(where: { !$0.isPlaying }) {
+            let player = pool[idleIndex]
+            player.currentTime = 0
+            player.numberOfLoops = 0
+            player.volume = 1.0
+            player.play()
+            return
+        }
+        if pool.count < 4 {
+            if let player = try? AVAudioPlayer(data: data, fileTypeHint: AVFileType.m4a.rawValue) {
+                player.numberOfLoops = 0
+                player.volume = 1.0
+                player.prepareToPlay()
+                player.play()
+                pool.append(player)
+                sfxPools[id] = pool
+            }
+            return
+        }
+        let recycled = pool.removeFirst()
+        recycled.stop()
+        recycled.currentTime = 0
+        recycled.numberOfLoops = 0
+        recycled.volume = 1.0
+        recycled.play()
+        pool.append(recycled)
+        sfxPools[id] = pool
     }
 
     private func playSfxURL(_ url: URL, id: String) {
@@ -391,6 +456,26 @@ final class GunnySoundManager {
                     self.chargeLoopPlayer = player
                 }
             }
+        }
+
+        if PakArchive.shared.isLoaded,
+           let loopData = PakArchive.shared.data(for: "resource/native_v1/sfx/020.m4a") {
+            audioQueue.async { [weak self] in
+                guard let self = self, self.isSfxEnabled else { return }
+                self.stateLock.lock()
+                let wanted = self.isChargeLoopWanted
+                self.stateLock.unlock()
+                guard wanted else { return }
+                if let existing = self.chargeLoopPlayer, existing.isPlaying { return }
+                if let player = try? AVAudioPlayer(data: loopData, fileTypeHint: AVFileType.m4a.rawValue) {
+                    player.numberOfLoops = -1
+                    player.volume = 0.85
+                    player.prepareToPlay()
+                    player.play()
+                    self.chargeLoopPlayer = player
+                }
+            }
+            return
         }
 
         if let bundled = AssetManager.shared.bundledAudioURL(subDir: "sfx", id: "020") {
