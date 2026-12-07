@@ -63,7 +63,8 @@ final class BagEquipViewController: UIViewController, UICollectionViewDataSource
 
         avatarView.configure(with: GameSession.shared.selfPlayer)
 
-        for v in [titleLbl, closeBtn, tabSeg, avatarView, detailLabel, equipActionBtn, collectionView] {
+        let views: [UIView] = [titleLbl, closeBtn, tabSeg, avatarView, detailLabel, equipActionBtn, collectionView!]
+        for v in views {
             panel.addSubview(v)
         }
 

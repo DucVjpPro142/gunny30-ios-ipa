@@ -467,8 +467,8 @@ final class BattleViewController: UIViewController {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
         chargeLink?.invalidate()
-        let link = CADisplayLink(target: self, action: #selector(stepPowerBar(_:)))
-        link.add(to: .main, forMode: .common)
+        let link = CADisplayLink(target: self, selector: #selector(stepPowerBar(_:)))
+        link.add(to: RunLoop.main, forMode: RunLoop.Mode.common)
         chargeLink = link
     }
 
