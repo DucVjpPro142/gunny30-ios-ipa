@@ -5,7 +5,7 @@ $iosDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $iosDir
 
 Write-Host "==================================================================" -ForegroundColor Cyan
-Write-Host "  XUẤT FILE GUNNY30_UNSIGNED.IPA CHO IPHONE / IPAD (CÀI QUA ESIGN)" -ForegroundColor Yellow
+Write-Host "  XUẤT FILE GUNNY30_FULLOFFLINE.IPA (RUFFLE) & BACKUP UNSIGNED CHO IPHONE / IPAD" -ForegroundColor Yellow
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -69,7 +69,8 @@ git push -u origin main --force
 
 $cleanWebUrl = $existingRemote -replace "\.git$", ""
 $actionsUrl = "$cleanWebUrl/actions"
-$releaseUrl = "$cleanWebUrl/releases/tag/esign-latest"
+$releaseUrl = "$cleanWebUrl/releases/tag/full-offline-latest"
+$backupReleaseUrl = "$cleanWebUrl/releases/tag/esign-latest"
 
 Write-Host ""
 Write-Host "==================================================================" -ForegroundColor Green
@@ -78,13 +79,16 @@ Write-Host "==================================================================" 
 Write-Host "  ⏳ Theo dõi tiến trình (~90 giây) tại:" -ForegroundColor Cyan
 Write-Host "     $actionsUrl"
 Write-Host ""
-Write-Host "  📲 Sau khi báo tích xanh (✅), mở link này trên Safari iPhone để tải thẳng file Gunny30_Unsigned.ipa:" -ForegroundColor Yellow
+Write-Host "  📲 Bản chính khuyên dùng (Gunny30_FullOffline.ipa ~320MB, nhúng sẵn 11.500+ tài nguyên):" -ForegroundColor Yellow
 Write-Host "     $releaseUrl"
+Write-Host "  📲 Bản phụ siêu nhẹ (~1.7MB, tải trực tiếp từ Server PC):" -ForegroundColor Gray
+Write-Host "     $backupReleaseUrl"
 Write-Host ""
 Write-Host "  🛠️ Cách cài vào iPhone qua ESign:" -ForegroundColor White
-Write-Host "     1. Tải Gunny30_Unsigned.ipa về ứng dụng Tệp (Files) trên iPhone."
-Write-Host "     2. Mở ESign -> Bấm dấu [+] Nhập (Import) file Gunny30_Unsigned.ipa."
+Write-Host "     1. Tải Gunny30_FullOffline.ipa về ứng dụng Tệp (Files) trên iPhone."
+Write-Host "     2. Mở ESign -> Bấm dấu [+] Nhập (Import) file Gunny30_FullOffline.ipa."
 Write-Host "     3. Nhấn vào Gunny 3.0 trong danh sách App của ESign -> Chọn [Ký / Signature] -> Bấm [Cài đặt / Install]!"
+Write-Host "     4. Trên PC chạy Bat_Server_Cho_iPhone.bat để iPhone tự nhận Server hoặc quét mã QR 4G."
 Write-Host "==================================================================" -ForegroundColor Green
 
 try { Start-Process $actionsUrl } catch { }
