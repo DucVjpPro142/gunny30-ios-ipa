@@ -1,0 +1,95 @@
+name: Build Gunny 3.0 Full Offline IPA (ESign)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    paths:
+      - "full-offline/**"
+      - ".github/workflows/build-gunny-full-offline-ipa.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-full-offline-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout iOS Source
+        uses: actions/checkout@v4
+
+      - name: Download Embedded GameAssets.pak from Release offline-assets-v1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rm -f full-offline/GameAssets.pak
+          gh release download offline-assets-v1 -p "GameAssets.pak" -D full-offline
+          ls -lh full-offline/GameAssets.pak
+          python3 -c '
+          import struct, pathlib
+          p = pathlib.Path("full-offline/GameAssets.pak")
+          hdr = p.read_bytes()[:16] if p.stat().st_size >= 16 else b""
+          magic, ver, idx_len = struct.unpack("<4sIQ", hdr)
+          assert magic == b"GPAK" and ver == 1 and idx_len > 1000, (magic, ver, idx_len)
+          print(f"Verified GameAssets.pak: {p.stat().st_size} bytes, index={idx_len} bytes")
+          '
+
+      - name: Generate Xcode Project via XcodeGen
+        working-directory: full-offline
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+
+      - name: Compile Gunny 3.0 Full Offline ARM64 App (Unsigned for ESign)
+        working-directory: full-offline
+        run: |
+          xcodebuild \
+            -project GunnyFull.xcodeproj \
+            -scheme GunnyFull \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build_out \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            clean build
+
+      - name: Package Payload into Gunny30_FullOffline.ipa
+        working-directory: full-offline
+        run: |
+          APP_PATH="build_out/Build/Products/Release-iphoneos/GunnyFull.app"
+          test -d "$APP_PATH"
+          file "$APP_PATH/GunnyFull"
+          if [ ! -f "$APP_PATH/GameAssets.pak" ]; then
+            echo "Copying GameAssets.pak into app bundle..."
+            cp GameAssets.pak "$APP_PATH/GameAssets.pak"
+          fi
+          ls -lh "$APP_PATH/GameAssets.pak"
+          rm -rf Payload Gunny30_FullOffline.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r -1 Gunny30_FullOffline.ipa Payload
+          ls -lh Gunny30_FullOffline.ipa
+
+      - name: Upload Full Offline IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Gunny30_FullOffline_IPA
+          path: full-offline/Gunny30_FullOffline.ipa
+          if-no-files-found: error
+
+      - name: Publish Direct Download Link on GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="full-offline-latest"
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          git push --delete origin "$TAG" 2>/dev/null || true
+          gh release create "$TAG" full-offline/Gunny30_FullOffline.ipa \
+            --title "Gunny 3.0 Full Offline iOS (Full HD+ Retina + 11.500+ Tài Nguyên .IPA cho ESign)" \
+            --notes "Phiên bản **Gunny 3.0 Full Offline** nhúng sẵn toàn bộ **GameAssets.pak (11.500+ tài nguyên Ruffle/SWF/PNG/Audio/XML)** + **Local HTTP Server (127.0.0.1:19880)** + **Full HD+ Retina (@3x)** + **Tự tìm Server PC qua LAN/Hotspot không cần QR**. Cài song song qua **ESign**!"

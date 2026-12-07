@@ -1,0 +1,7 @@
+GameAssets.pak
+*.pak
+build_out/
+Payload/
+*.ipa
+*.xcodeproj/
+.DS_Store
