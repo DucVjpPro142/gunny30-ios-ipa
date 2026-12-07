@@ -3,6 +3,10 @@ name: Build Gunny 3.0 Unsigned IPA (ESign)
 on:
   push:
     branches: [ "main", "master" ]
+    paths:
+      - "GunnyMobile/**"
+      - "project.yml"
+      - ".github/workflows/build-gunny-ipa.yml"
   workflow_dispatch:
 
 permissions:
