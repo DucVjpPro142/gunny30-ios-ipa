@@ -1,0 +1,50 @@
+name: GunnyMobile
+options:
+  bundleIdPrefix: com.ducvjppro
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "15.0"
+settings:
+  base:
+    MARKETING_VERSION: "3.0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+targets:
+  GunnyMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: GunnyMobile
+    info:
+      path: GunnyMobile/Info.plist
+      properties:
+        CFBundleDisplayName: "Gunny 3.0"
+        CFBundleName: "GunnyMobile"
+        CFBundleShortVersionString: "3.0.1"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: "Quet ma QR tu may tinh de ket noi thang vao may chu Gunny 3.0."
+        NSLocalNetworkUsageDescription: "Ket noi mang Wi-Fi / Hotspot noi bo ~1ms toi may chu Gunny 3.0 tren PC."
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ducvjppro.gunny30
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_IDENTITY: ""
+        ENABLE_BITCODE: NO

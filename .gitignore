@@ -1,0 +1,6 @@
+build_out/
+Payload/
+*.ipa
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+.DS_Store
